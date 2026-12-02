@@ -5,45 +5,9 @@ description: Connecting to MongoDB, defining schemas and models, and CRUD and qu
 
 > **Source:** `5. mongodb-basics/app.js`
 
-## Concepts
+## The core idea
 
-**MongoDB** is a NoSQL, document database. Data is stored as JSON-like **documents** inside **collections**.
-
-| SQL      | MongoDB    |
-| -------- | ---------- |
-| Database | Database   |
-| Table    | Collection |
-| Row      | Document   |
-| Column   | Field      |
-
-**Mongoose** is an ODM (Object Data Modeling) library. It adds **schemas**, **validation** and a nice query API on top of MongoDB.
-
-```bash
-npm i mongoose
-```
-
-<Callout>
-  The course uses **MongoDB Atlas** (free cloud cluster). Create a cluster, add a database user,
-  allow your IP, then copy the `mongodb+srv://...` connection string.
-</Callout>
-
-## Connect
-
-```js
-const mongoose = require("mongoose");
-
-mongoose
-  .connect(process.env.MONGO_URI) // mongodb+srv://<user>:<password>@<cluster>.mongodb.net/
-  .then(() => console.log("database connected successfully"))
-  .catch((e) => console.log(e));
-```
-
-<Callout type="warn" title="Never hard-code credentials">
-  Keep the connection string in a `.env` file (`MONGO_URI=...`), load it with `dotenv`, and add
-  `.env` to `.gitignore`.
-</Callout>
-
-## Schema & model
+You write this:
 
 ```js
 const userSchema = new mongoose.Schema({
@@ -55,12 +19,54 @@ const userSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
-// create user model → collection "users"
+//create user model
 const User = mongoose.model("User", userSchema);
 ```
 
-- **Schema** = the shape of a document (fields, types, defaults, validation).
-- **Model** = a class built from the schema that you use to query the collection.
+What you get:
+
+```js
+User.collection.collectionName;       // "users"
+const u = new User({ name: "Raj Mukherjee", age: "40" });
+u.age;                                // 40 (a number, not "40")
+u._id;                                // already set, before any save
+u.createdAt;                          // a Date, from the default
+```
+
+A **schema** describes a document's shape. `mongoose.model` turns it into a **class tied to one collection**: its instances are documents, and its static methods (`find`, `create`, ...) query that collection.
+
+MongoDB itself stores JSON-like **documents** in **collections** (roughly rows in tables) and doesn't enforce any shape. The schema is Mongoose adding that layer on top.
+
+### What that explains
+
+1. **Why `"User"` becomes the `users` collection.** Mongoose lowercases and pluralizes the model name.
+2. **Why `age: "75"` gets saved as `75`.** The schema says `Number`, so Mongoose casts the value. Something that can't be cast fails instead:
+   ```txt
+   Cast to Number failed for value "abc" (type string) at path "age"
+   ```
+3. **Why `createdAt` fills itself in.** `default: Date.now` runs when the document is created.
+4. **Why there are two ways to create.** `new User(...)` + `save()` builds the object first and writes it later; `User.create(...)` does both in one call.
+
+## Connect
+
+```js
+const mongoose = require("mongoose");
+
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() => console.log("database connected successfully"))
+  .catch((e) => console.log(e));
+```
+
+```ini title=".env"
+MONGO_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/
+```
+
+```bash
+npm start   # runs: node --env-file=.env app.js
+```
+
+The connection string holds a password, so it lives in `.env` (git-ignored), never in code. The course uses a free **MongoDB Atlas** cluster.
 
 ## Create
 
@@ -71,7 +77,7 @@ const User = mongoose.model("User", userSchema);
 const newUser = await User.create({
   name: "Updated User",
   email: "updated@gmail.com",
-  age: "75", // cast to Number by the schema
+  age: "75",
   isActive: true,
   tags: ["developer"],
 });
@@ -94,30 +100,38 @@ await newUser.save();
 </Tab>
 </Tabs>
 
-## Read & query
+## Queries are objects until you `await` them
+
+You write this:
 
 ```js
-const allUsers = await User.find({});                         // all documents
-const activeUsers = await User.find({ isActive: true });      // filter
-const johnDoe = await User.findOne({ name: "John Doe" });     // first match
-const byId = await User.findById(newUser._id);                // by _id
-
-const selectedFields = await User.find().select("name email -_id"); // projection
-const limitedUsers = await User.find().limit(5).skip(1);            // pagination
-const sortedUsers = await User.find().sort({ age: 1 });             // 1 asc, -1 desc
-
-const count = await User.countDocuments({ isActive: true });
+const limitedUsers = await User.find().limit(5).skip(1);
 ```
 
-| Method / modifier       | Purpose                                          |
-| ----------------------- | ------------------------------------------------ |
-| `find(filter)`          | Array of matching docs                           |
-| `findOne(filter)`       | First matching doc or `null`                     |
-| `findById(id)`          | Doc by `_id` or `null`                           |
-| `.select("a b -_id")`   | Include/exclude fields (`-` excludes)            |
-| `.limit(n)` / `.skip(n)`| Pagination                                       |
-| `.sort({ field: 1 })`   | Sorting                                          |
-| `countDocuments(filter)`| Count                                            |
+Before the `await`, `User.find()` is a **query object**, not results. Each method adds to it:
+
+```js
+const q = User.find({ isActive: true }).select("name email -_id").sort({ age: 1 }).skip(1).limit(5);
+
+q.getFilter();  // { isActive: true }
+q.getOptions(); // { sort: { age: 1 }, skip: 1, limit: 5 }
+// nothing has been sent to MongoDB yet
+```
+
+`await` (or `.then`) is what sends it. That's why chaining order doesn't matter, and why you can build a query in steps.
+
+The queries from the course:
+
+```js
+const allUsers = await User.find({});                                // every document
+const getUserOfActiveFalse = await User.find({ isActive: true });    // filter
+const getJohnDoeUser = await User.findOne({ name: "John Doe" });     // first match or null
+const getLastCreatedUserByUserId = await User.findById(newUser._id); // by _id or null
+
+const selectedFields = await User.find().select("name email -_id");  // only these fields; -_id hides _id
+const sortedUsers = await User.find().sort({ age: 1 });              // 1 = ascending, -1 = descending
+const countDocuments = await User.countDocuments({ isActive: true });
+```
 
 ## Update & delete
 
@@ -125,16 +139,18 @@ const count = await User.countDocuments({ isActive: true });
 const updateUser = await User.findByIdAndUpdate(
   newUser._id,
   {
-    $set: { age: 100 },          // set a field
-    $push: { tags: "updated" },  // push into an array
+    $set: { age: 100 },        // set a field
+    $push: { tags: "updated" }, // add to an array
   },
-  { new: true } // return the UPDATED document (default returns the old one)
+  { new: true } // return the document AFTER the update
 );
 
 const deletedUser = await User.findByIdAndDelete(newUser._id);
 ```
 
-## Full script pattern
+Without `{ new: true }`, `findByIdAndUpdate` returns the document as it was **before** the update.
+
+## Script shape
 
 ```js
 async function runQueryExamples() {
@@ -143,16 +159,18 @@ async function runQueryExamples() {
   } catch (e) {
     console.log("Error ->", e);
   } finally {
-    await mongoose.connection.close(); // close the connection when the script ends
+    await mongoose.connection.close(); // otherwise the open connection keeps the script running
   }
 }
 
 runQueryExamples();
 ```
 
-## Quick recap
+<Callout>
+  The outputs above come from Mongoose without a database connection: casting, defaults and
+  query building all happen before anything is sent. Results of real queries depend on your data.
+</Callout>
 
-- `mongoose.connect(uri)` → `new Schema({...})` → `mongoose.model("Name", schema)`
-- Create: `create` or `new` + `save`. Read: `find`, `findOne`, `findById`.
-- Update: `findByIdAndUpdate(id, update, { new: true })`. Delete: `findByIdAndDelete`.
-- Chain `.select()`, `.sort()`, `.skip()`, `.limit()` on queries.
+## One line to remember
+
+A schema gives a model; a model is a class for one collection; a query is built by chaining and sent by `await`.
