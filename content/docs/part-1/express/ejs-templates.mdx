@@ -5,11 +5,34 @@ description: Rendering dynamic HTML on the server with EJS views, data, loops an
 
 > **Source:** `3. ejs-tutorial`
 
-**EJS** (Embedded JavaScript) lets you write HTML with JavaScript inside it. Express renders it on the server and sends plain HTML to the browser.
+## The core idea
 
-```bash
-npm i express ejs
+You write this:
+
+```js
+const ejs = require("ejs");
+
+ejs.render("<li><%= title %></li>", { title: "Product 1" });
 ```
+
+What actually happens:
+
+```txt
+"<li>Product 1</li>"
+```
+
+A template plus data gives you a **string** of HTML. That's all EJS does. `res.render` builds that string from a file and sends it.
+
+### What that explains
+
+1. **Why the browser never sees EJS.** The template runs on the server. The browser gets the finished HTML.
+2. **Why `<%= %>` is the safe default.** It escapes HTML in the data, so user input can't inject tags:
+   ```js
+   ejs.render("<li><%= title %></li>", { title: "<b>Hi</b>" }); // "<li>&lt;b&gt;Hi&lt;/b&gt;</li>"
+   ejs.render("<li><%- title %></li>", { title: "<b>Hi</b>" }); // "<li><b>Hi</b></li>"
+   ```
+3. **Why `include` uses `<%-`.** A partial is already HTML. Escaping it would print the tags as text.
+4. **Why loops work.** `<% %>` runs plain JavaScript and outputs nothing, so you can wrap HTML in a `forEach`.
 
 ## Project structure
 
@@ -34,10 +57,10 @@ const path = require("path");
 
 const app = express();
 
-// set the view engine as ejs
+//set the view engine as ejs
 app.set("view engine", "ejs");
 
-// set the directory for the views
+//set the directory for the views
 app.set("views", path.join(__dirname, "views"));
 
 const products = [
@@ -53,38 +76,13 @@ app.get("/", (req, res) => {
 app.get("/about", (req, res) => {
   res.render("about", { title: "About page" });
 });
-
-app.listen(3000, () => console.log("server is running"));
 ```
 
-`res.render("home", data)` finds `views/home.ejs` and makes each key in `data` available as a variable in the template.
-
-## EJS tags
-
-| Tag            | Purpose                                          |
-| -------------- | ------------------------------------------------ |
-| `<% code %>`   | Run JS (loops, ifs). No output                   |
-| `<%= value %>` | Output a value, **HTML-escaped** (safe)          |
-| `<%- value %>` | Output **unescaped** HTML (used for `include`)   |
+`res.render("home", data)` reads `views/home.ejs`, runs it with `data`, and sends the resulting string.
 
 ## Views
 
-```html title="views/home.ejs"
-<%- include('components/header.ejs') %>
-<h1>Welcome to homepage</h1>
-<label>List of products</label>
-
-<ul>
-  <% products.forEach(product=>{ %>
-  <li><%= product.title %></li>
-  <% }) %>
-</ul>
-```
-
-```html title="views/about.ejs"
-<%- include('components/header.ejs') %>
-<h1>THis is our about page</h1>
-```
+The header partial opens the page and leaves `<body>` open. Each page adds its content and closes it:
 
 ```html title="views/components/header.ejs"
 <!DOCTYPE html>
@@ -98,17 +96,56 @@ app.listen(3000, () => console.log("server is running"));
     <header>
       <h1>EJS Template Header</h1>
     </header>
+```
+
+```html title="views/home.ejs"
+<%- include('components/header.ejs') %>
+<h1>Welcome to homepage</h1>
+<label>List of products</label>
+
+<ul>
+  <% products.forEach(product=>{ %>
+  <li><%= product.title %></li>
+  <% }) %>
+</ul>
+  </body>
+</html>
+```
+
+```html title="views/about.ejs"
+<%- include('components/header.ejs') %>
+<h1>This is our about page</h1>
+  </body>
+</html>
+```
+
+```html title="GET / (shortened)"
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    ...
+    <title>Document</title>
+  </head>
+  <body>
+    <header>
+      <h1>EJS Template Header</h1>
+    </header>
+<h1>Welcome to homepage</h1>
+<label>List of products</label>
+<ul>
+  <li>Product 1</li>
+  <li>Product 2</li>
+  <li>Product 3</li>
+</ul>
   </body>
 </html>
 ```
 
 <Callout>
-  `include()` reuses a partial (header, footer, navbar) across pages. Always use `<%-` with
-  `include` so the HTML isn't escaped.
+  `title` is passed to both views, but the header hard-codes `<title>Document</title>`. Write
+  `<title><%= title %></title>` to use it.
 </Callout>
 
-## Quick recap
+## One line to remember
 
-- `app.set("view engine", "ejs")` and `app.set("views", path.join(__dirname, "views"))`
-- `res.render("viewName", { data })`
-- `<% %>` logic, `<%= %>` safe output, `<%- include() %>` partials.
+EJS turns a template plus data into an HTML string on the server; use `<%= %>` for data and `<%- include() %>` for partials.
