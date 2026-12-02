@@ -7,38 +7,33 @@ description: Deploying an Express API to Vercel with vercel.json and environment
 
 See also: [Deploying to Render](/docs/part-1/deployment/render).
 
-The course deploys the **auth API** to **Vercel**, which runs the Express app as a serverless function.
+Vercel doesn't keep a server running. It runs your Express app as a **serverless function**: started for a request, stopped when idle. `vercel.json` tells it which file that function is.
 
 ## vercel.json
 
-```json title="vercel.json"
+```jsonc title="vercel.json"
 {
   "version": 2,
   "builds": [
     {
-      "src": "server.js",
-      "use": "@vercel/node"
+      "src": "server.js",       // the file to deploy
+      "use": "@vercel/node"     // run it with Vercel's Node.js runtime
     }
   ],
   "routes": [
     {
-      "src": "/(.*)",
-      "dest": "server.js"
+      "src": "/(.*)",           // every path...
+      "dest": "server.js"       // ...goes to Express, which does the routing
     }
   ]
 }
 ```
 
-| Key      | Meaning                                               |
-| -------- | ----------------------------------------------------- |
-| `builds` | Build `server.js` with the Node.js runtime (`@vercel/node`) |
-| `routes` | Send **every** path (`/(.*)`) to `server.js`, so Express handles routing |
-
-## Deployment checklist
+## Steps
 
 <Steps>
 <Step>
-Make sure `package.json` has a start script and all dependencies are in `dependencies`:
+Check `package.json`: a `start` script, and every runtime package under `dependencies` (not `devDependencies`):
 
 ```json
 "scripts": {
@@ -51,26 +46,26 @@ Make sure `package.json` has a start script and all dependencies are in `depende
 Make sure `.env` and `node_modules` are in `.gitignore`, then push the project to GitHub.
 </Step>
 <Step>
-On Vercel: **Add New → Project**, import the repo, and select the project folder as the root directory.
+On Vercel: **Add New → Project**, import the repo, and set the project folder as the root directory.
 </Step>
 <Step>
-Add **Environment Variables** in Vercel (the same keys as `.env`: `MONGO_URI`, `JWT_SECRET_KEY`, `CLOUDINARY_*`).
+Add **Environment Variables** with the same keys as `.env`: `MONGO_URI`, `JWT_SECRET_KEY`, `CLOUDINARY_*`.
 </Step>
 <Step>
-In MongoDB Atlas → Network Access, allow access from anywhere (`0.0.0.0/0`), because Vercel's IPs change.
+In MongoDB Atlas → Network Access, allow `0.0.0.0/0`. Vercel's IPs change, so you can't allow a single address.
 </Step>
 <Step>
 Deploy, then test the live URL in Postman, e.g. `POST https://<app>.vercel.app/api/auth/login`.
 </Step>
 </Steps>
 
-<Callout type="warn" title="Serverless limitation">
-  Vercel's filesystem is read-only and temporary, so Multer's `diskStorage` to `uploads/` won't
-  work reliably there. Local storage is only a temporary step before uploading to Cloudinary.
+<Callout type="warn" title="What serverless means for this project">
+  - The project folder is **read-only**, so Multer can't save to `uploads/` and image upload won't
+    work as written. The rest of the API (auth, admin, listing images) works.
+  - A function only lives as long as a request, so long-lived connections like Socket.IO don't
+    fit. Use [Render](/docs/part-1/deployment/render) for those.
 </Callout>
 
-## Quick recap
+## One line to remember
 
-- `vercel.json`: build `server.js` with `@vercel/node` and route everything to it.
-- Never commit `.env`. Set the variables in the Vercel dashboard instead.
-- Allow Atlas network access for the deployed app.
+`vercel.json` points every path at `server.js`; secrets go in the Vercel dashboard, never in git.
