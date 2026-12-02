@@ -30,7 +30,7 @@ The shape of the query is the shape of the response. The client lists the fields
 
 1. **Why there's one endpoint.** A REST API needs a URL per shape (`/products`, `/products/:id`). In GraphQL the query itself says what to fetch, so everything goes to one URL with `POST`.
 2. **Why there's a schema.** The server must say which fields exist. Ask for one that doesn't, and the query is rejected before any code runs:
-   ```txt
+   ```txt title="(shortened)"
    { products { name } }
    → 400 Cannot query field "name" on type "Product".
    ```
