@@ -5,28 +5,37 @@ description: Creating folders and reading, writing and appending files, sync and
 
 > **Source:** `1. node-tutorial/5. file-system`
 
-`fs` is the built-in module for working with files and folders. Most methods come in two styles:
+## The core idea
 
-| Style     | Example               | Behaviour                                         |
-| --------- | --------------------- | ------------------------------------------------- |
-| **Sync**  | `fs.readFileSync()`   | Blocks until done, returns the result             |
-| **Async** | `fs.readFile(cb)`     | Non-blocking, result delivered to a callback      |
+You write this:
 
-## Methods covered
+```js
+const data = fs.readFileSync(filePath, "utf8"); // sync
+console.log(data);
 
-| Task               | Sync                     | Async                    |
-| ------------------ | ------------------------ | ------------------------ |
-| Check existence    | `fs.existsSync(p)`       | —                        |
-| Create folder      | `fs.mkdirSync(p)`        | `fs.mkdir(p, cb)`        |
-| Write (overwrite)  | `fs.writeFileSync(p, d)` | `fs.writeFile(p, d, cb)` |
-| Read               | `fs.readFileSync(p, "utf8")` | `fs.readFile(p, "utf8", cb)` |
-| Append             | `fs.appendFileSync(p, d)`| `fs.appendFile(p, d, cb)`|
+fs.readFile(filePath, "utf8", (err, data) => {  // async
+  console.log(data);
+});
+console.log("this runs before the async read finishes");
+```
 
-<Callout>
-  Pass `"utf8"` when reading. Without it you get a raw `Buffer` instead of a string.
-</Callout>
+What actually happens:
 
-## Setup: create a folder if missing
+- `readFileSync` **waits**. The next line doesn't run until the file is read, and you get the content back.
+- `readFile` **returns immediately**. The file is read in the background, and Node calls your function with the result later.
+
+Every `fs` method comes in these two shapes: `xxxSync` returns the result, `xxx` calls you back.
+
+### What that explains
+
+1. **Why async methods take a callback.** They return before the work is done, so there's nothing to return. The result has to be handed to a function.
+2. **Why the callback's first argument is `err`.** The work can fail after the method has already returned, so `try/catch` around the call can't catch it. The error has to arrive in the callback too.
+3. **Why servers use the async versions.** While a sync read waits, nothing else runs, not even other users' requests. Sync is fine for scripts and startup code.
+4. **Why you pass `"utf8"`.** Files are bytes. Without an encoding you get a `Buffer`, not a string.
+
+## Your example
+
+### Setup: create the folder if missing
 
 ```js
 const fs = require("fs");
@@ -40,10 +49,7 @@ if (!fs.existsSync(dataFolder)) {
 }
 ```
 
-## Sync and async
-
-<Tabs items={["Sync", "Async (callbacks)"]}>
-<Tab value="Sync">
+### Sync: write, read, append
 
 ```js
 const filePath = path.join(dataFolder, "example.txt");
@@ -58,8 +64,9 @@ fs.appendFileSync(filePath, "\nThis is a new line added to that file");
 console.log("new file content added");
 ```
 
-</Tab>
-<Tab value="Async (callbacks)">
+### Async: the same steps
+
+Each step needs the previous one to finish, so each one goes inside the previous callback:
 
 ```js
 const asyncFilePath = path.join(dataFolder, "async-example.txt");
@@ -72,7 +79,7 @@ fs.writeFile(asyncFilePath, "Hello, Async node js", (err) => {
     if (err) throw err;
     console.log("Async file content:", data);
 
-    fs.appendFile(asyncFilePath, "\nThis ia another line added", (err) => {
+    fs.appendFile(asyncFilePath, "\nThis is another line added", (err) => {
       if (err) throw err;
       console.log("New line added to async file");
 
@@ -85,16 +92,25 @@ fs.writeFile(asyncFilePath, "Hello, Async node js", (err) => {
 });
 ```
 
-</Tab>
-</Tabs>
+```txt title="node index.js (first run)"
+data folder created
+file created successfully
+File content: Hello from node js
+new file content added
+Async file is created successfully
+Async file content: Hello, Async node js
+New line added to async file
+Updated file content Hello, Async node js
+This is another line added
+```
 
-<Callout type="warn" title="Notice the nesting">
-  Each async step has to wait for the previous one, so the callbacks nest deeper and deeper. This
-  is the start of **callback hell**, covered in [Callbacks](/docs/part-1/async-javascript/callbacks).
+Four steps, four levels deep. That's **callback hell**, and it's why [promises](/docs/part-1/async-javascript/promises) exist. More in [Callbacks](/docs/part-1/async-javascript/callbacks).
+
+<Callout>
+  `writeFile` replaces the whole file and `appendFile` adds to the end. Both create the file if
+  it doesn't exist.
 </Callout>
 
-## Quick recap
+## One line to remember
 
-- Sync methods are simple but block the thread. Fine for scripts and startup code.
-- Async methods don't block. Use them in servers.
-- Async callbacks are **error-first**: `(err, data) => {}`.
+`xxxSync` waits and returns the result; `xxx` returns now and calls `(err, result)` later.
