@@ -104,6 +104,7 @@ module.exports = connectToDB;
 ```js title="server.js"
 require("dotenv").config();
 const express = require("express");
+const multer = require("multer");
 const connectToDB = require("./database/db");
 const authRoutes = require("./routes/auth-routes");
 const homeRoutes = require("./routes/home-routes");
@@ -123,11 +124,21 @@ app.use("/api/home", homeRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/image", uploadImageRoutes);
 
-//upload errors (wrong file type, file too large) land here
+//errors that reach here: upload problems are the client's fault (400), anything else is ours (500)
 app.use((err, req, res, next) => {
-  res.status(400).json({
+  const isUploadError = err instanceof multer.MulterError || err.code === "INVALID_FILE_TYPE";
+
+  if (isUploadError) {
+    return res.status(400).json({
+      success: false,
+      message: err.message,
+    });
+  }
+
+  console.error(err);
+  res.status(500).json({
     success: false,
-    message: err.message,
+    message: "Something went wrong! Please try again",
   });
 });
 
@@ -136,7 +147,10 @@ app.listen(PORT, () => {
 });
 ```
 
-The error handler at the end catches what Multer throws. Without it, a wrong file type got Express's default `500` HTML page, stack trace included. The controllers catch their own errors, so only upload errors reach this handler.
+The error handler at the end catches anything a route or middleware throws. Without it, a wrong file type got Express's default `500` HTML page, stack trace included.
+
+- **Upload errors → `400`.** Multer's own errors (like `File too large`) are `MulterError`s, and the file-type error carries `code: "INVALID_FILE_TYPE"`. Both are the client's mistake, so the client sees the message.
+- **Everything else → `500`.** The real error goes to the server log, and the client gets a generic message. Malformed JSON lands here too, because `express.json()` rejects it before any controller runs.
 
 ## Every endpoint, with its middleware chain
 
