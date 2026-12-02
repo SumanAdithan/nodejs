@@ -87,7 +87,9 @@ const checkFileFilter = (req, file, cb) => {
   if (file.mimetype.startsWith("image")) {
     cb(null, true);
   } else {
-    cb(new Error("Not an image! Please upload only images"));
+    const error = new Error("Not an image! Please upload only images");
+    error.code = "INVALID_FILE_TYPE"; //lets the error handler in server.js answer 400
+    cb(error);
   }
 };
 
@@ -102,7 +104,7 @@ module.exports = multer({
 ```
 
 - `filename` builds `image-<timestamp>.png`: the field name, the time, and the original extension. The timestamp stops two uploads overwriting each other.
-- `fileFilter` and `limits` reject a file **before** your controller runs. Their errors go to the error handler in `server.js`, which returns `400`.
+- `fileFilter` and `limits` reject a file **before** your controller runs. Their errors go to the [error handler in `server.js`](/docs/part-1/auth-and-file-upload/project-structure), which recognises them (`MulterError`, or `code: "INVALID_FILE_TYPE"`) and returns `400`.
 
 <Callout title="Fixed in the course code">
   With a function as `destination`, Multer doesn't create the folder, and `uploads/` isn't in the
