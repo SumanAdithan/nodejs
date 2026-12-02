@@ -5,19 +5,59 @@ description: Representing future values with resolve/reject and consuming them w
 
 > **Source:** `1. node-tutorial/8. promises`
 
-## What is a Promise?
+## The core idea
 
-A **Promise** is an object for a value that will be available **later**. It has three states:
-
-| State       | Meaning                                  |
-| ----------- | ---------------------------------------- |
-| `pending`   | Still running                            |
-| `fulfilled` | Finished successfully → `resolve(value)` |
-| `rejected`  | Failed → `reject(error)`                 |
-
-## Creating & consuming
+You write this:
 
 ```js
+function delayFn(time) {
+  return new Promise((resolve) => setTimeout(resolve, time));
+}
+
+const p = delayFn(2000);
+console.log(p);
+```
+
+What actually happens:
+
+```txt
+Promise { <pending> }
+```
+
+`delayFn` doesn't take a callback. It returns an object right away, and that object will hold the result later. Two seconds on, the same object prints as `Promise { undefined }`: it has been resolved, with no value.
+
+A promise is a placeholder object for a result that isn't ready yet.
+
+### What that explains
+
+1. **Why there's no nesting.** You get an object back, so you can store it, return it, and attach handlers with `.then()` instead of passing a function in.
+2. **Why it has states.** The object starts `pending`, then **settles once**: `fulfilled` via `resolve(value)` or `rejected` via `reject(error)`.
+3. **Why a second `resolve` does nothing.** Once settled, a promise never changes:
+   ```js
+   resolve("done");
+   resolve("again"); // ignored, the promise stays 'done'
+   ```
+4. **Why `.then` chains.** `.then()` returns a **new** promise for the handler's result, so steps line up one after another instead of one inside another.
+
+## How a promise keeps track (simplified)
+
+```js
+// simplified: not the real implementation
+const promise = { state: "pending", value: undefined, handlers: [] };
+
+function resolve(value) {
+  if (promise.state !== "pending") return; // settles only once
+  promise.state = "fulfilled";
+  promise.value = value;
+  promise.handlers.forEach((fn) => fn(value)); // run the .then handlers
+}
+```
+
+`.then(fn)` pushes `fn` into `handlers`. If the promise has already settled, `fn` still runs, but only after the current synchronous code finishes.
+
+## Your examples
+
+```js title="index.js"
 function delayFn(time) {
   return new Promise((resolve) => setTimeout(resolve, time));
 }
@@ -26,14 +66,6 @@ console.log("Promise lecture starts");
 delayFn(2000).then(() => console.log("after 2 seconds promise resolved"));
 console.log("end");
 
-// Promise lecture starts
-// end
-// after 2 seconds promise resolved
-```
-
-## Handling errors with reject / catch
-
-```js
 function divideFn(num1, num2) {
   return new Promise((resolve, reject) => {
     if (num2 === 0) {
@@ -47,21 +79,20 @@ function divideFn(num1, num2) {
 divideFn(10, 0)
   .then((result) => console.log(result, "res"))
   .catch((error) => console.log(error, "err"));
-// Can not perform division by 0 err
 ```
 
-| Method      | Runs when                       |
-| ----------- | ------------------------------- |
-| `.then(fn)` | The promise resolves            |
-| `.catch(fn)`| The promise rejects (any error in the chain) |
+```txt title="node index.js"
+Promise lecture starts
+end
+Can not perform division by 0 err
+after 2 seconds promise resolved
+```
 
-<Callout>
-  `.then()` returns a new promise, so you can chain steps one after another without nesting.
-  That's how promises solve callback hell.
-</Callout>
+- `end` prints before either result: `.then` and `.catch` handlers never run in the middle of synchronous code.
+- The division error prints next. `divideFn` rejects immediately, so its `.catch` runs as soon as the synchronous code is done.
+- The delay prints last, because its promise only resolves after 2 seconds.
+- `.then` is skipped on rejection, and `.catch` is skipped on success.
 
-## Quick recap
+## One line to remember
 
-- `new Promise((resolve, reject) => {...})`
-- Use the result with `.then()` and handle failures with `.catch()`.
-- Chains stay flat. No pyramid of doom.
+A promise is an object that settles once; `.then` and `.catch` run when it does.
