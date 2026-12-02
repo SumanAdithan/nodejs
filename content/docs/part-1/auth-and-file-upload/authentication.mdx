@@ -5,26 +5,51 @@ description: Registering users with bcrypt-hashed passwords, logging in with JWT
 
 > **Source:** `7. nodejs-auth` (`models/User.js`, `controllers/auth-controller.js`, `middleware/auth-middleware.js`)
 
-## Authentication vs authorization
+## The core idea
 
-| | Question | Failure code |
-|-|-|-|
-| **Authentication** | *Who are you?* (valid login / token) | `401` |
-| **Authorization**  | *Are you allowed to do this?* (role/ownership) | `403` |
+You write this at register:
 
-## The flow
+```js
+const salt = await bcrypt.genSalt(10);
+const hashedPassword = await bcrypt.hash(password, salt);
+```
 
-<Steps>
-<Step>
-**Register**: the client sends `username, email, password`. The server hashes the password with **bcrypt** and saves the user.
-</Step>
-<Step>
-**Login**: the server finds the user and compares the password with the hash. If it matches, it **signs a JWT** with `userId, username, role`.
-</Step>
-<Step>
-**Access protected routes**: the client sends `Authorization: Bearer <token>`. The **auth middleware** verifies the token and attaches the decoded data to `req.userInfo`.
-</Step>
-</Steps>
+What gets stored for password `123456`:
+
+```txt
+$2a$10$9INOHaUQ3KkPEShky1MOtORIR1L4LH6yigBx/7Mo3IVsf6xgMn6kK
+```
+
+And this at login:
+
+```js
+const accessToken = jwt.sign(
+  { userId: user._id, username: user.username, role: user.role },
+  process.env.JWT_SECRET_KEY,
+  { expiresIn: "30m" }
+);
+```
+
+What the client gets (shortened):
+
+```txt
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YjBm....._HA_9NErzFgkQuR3GNPM...
+```
+
+The server never stores the password, only a one-way hash. And it never stores a session: it gives the client a **signed note** (the JWT) that the client brings back with every request.
+
+### What that explains
+
+1. **Why login uses `bcrypt.compare`, not `===`.** A hash can't be turned back into the password. `compare` hashes the attempt with the same salt and checks if the results match.
+2. **Why the hash starts with `$2a$10$`.** bcrypt keeps its settings in the string: `2a` is the version and `10` is the cost from `genSalt(10)`. The salt is in there too, which is why `compare` needs nothing else.
+3. **Why anyone can read a JWT.** The middle part is just base64. Decoding the token above gives:
+   ```txt
+   {"userId":"6b0f777bd5c99928d4fb9fec","username":"sangam","role":"user","iat":1796175740,"exp":1796177540}
+   ```
+   So never put secrets in it.
+4. **Why nobody can fake one.** The last part is a signature made with `JWT_SECRET_KEY`. Change a single character of the payload (say `"role":"admin"`) and `jwt.verify` rejects it.
+5. **Why the server needs no session storage.** Everything it needs (`userId`, `role`) is inside the token, and the signature proves the server wrote it.
+6. **Why tokens expire.** `expiresIn: "30m"` sets `exp` (30 minutes after `iat`). After that, `jwt.verify` throws and the user has to log in again.
 
 ```mermaid
 sequenceDiagram
@@ -61,8 +86,6 @@ sequenceDiagram
 ## User model
 
 ```js title="models/User.js"
-const mongoose = require("mongoose");
-
 const UserSchema = new mongoose.Schema(
   {
     username: { type: String, required: true, unique: true, trim: true },
@@ -74,25 +97,24 @@ const UserSchema = new mongoose.Schema(
       default: "user",
     },
   },
-  { timestamps: true } // adds createdAt & updatedAt automatically
+  { timestamps: true }
 );
-
-module.exports = mongoose.model("User", UserSchema);
 ```
+
+`lowercase: true` means `S@Gmail.com` is stored as `s@gmail.com`. `timestamps: true` adds `createdAt` and `updatedAt`.
 
 ## Register
 
 ```js title="controllers/auth-controller.js"
-const User = require("../models/User");
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
-
 const registerUser = async (req, res) => {
   try {
+    //extract user information from our request body
     const { username, email, password, role } = req.body;
 
-    // check if the user already exists (same username OR email)
-    const checkExistingUser = await User.findOne({ $or: [{ username }, { email }] });
+    //check if the user is already exists in our database
+    const checkExistingUser = await User.findOne({
+      $or: [{ username }, { email }],
+    });
     if (checkExistingUser) {
       return res.status(400).json({
         success: false,
@@ -101,31 +123,45 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // hash user password
+    //hash user password
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // create a new user and save in database
+    //create a new user and save in your database
     const newlyCreatedUser = new User({
       username,
       email,
       password: hashedPassword,
       role: role || "user",
     });
+
     await newlyCreatedUser.save();
 
-    res.status(201).json({ success: true, message: "User registered successfully!" });
+    if (newlyCreatedUser) {
+      res.status(201).json({
+        success: true,
+        message: "User registered successfully!",
+      });
+    } else {
+      res.status(400).json({
+        success: false,
+        message: "Unable to register user! please try again.",
+      });
+    }
   } catch (e) {
     console.log(e);
-    res.status(500).json({ success: false, message: "Some error occured! Please try again" });
+    res.status(500).json({
+      success: false,
+      message: "Some error occured! Please try again",
+    });
   }
 };
 ```
 
-<Callout title="Why hash?">
-  Never store plain passwords. `bcrypt.genSalt(10)` creates a random salt (10 = cost rounds), and
-  `bcrypt.hash()` produces a one-way hash. You can't reverse a hash. You can only **compare**
-  against it.
+<Callout type="warn">
+  `role: role || "user"` takes the role from the request body, so anyone can register as an
+  admin by sending `"role": "admin"`. The course does this to make testing admin routes easy. A
+  real app would ignore `role` at register and promote users some other way.
 </Callout>
 
 ## Login
@@ -135,45 +171,62 @@ const loginUser = async (req, res) => {
   try {
     const { username, password } = req.body;
 
-    // does the user exist?
+    //find if the current user is exists in database or not
     const user = await User.findOne({ username });
+
     if (!user) {
-      return res.status(400).json({ success: false, message: `User doesn't exists` });
+      return res.status(400).json({
+        success: false,
+        message: `User doesn't exists`,
+      });
     }
-
-    // is the password correct?
+    //if the password is correct or not
     const isPasswordMatch = await bcrypt.compare(password, user.password);
+
     if (!isPasswordMatch) {
-      return res.status(400).json({ success: false, message: "Invalid credentials!" });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid credentials!",
+      });
     }
 
-    // create user token
+    //create user token
     const accessToken = jwt.sign(
-      { userId: user._id, username: user.username, role: user.role }, // payload
-      process.env.JWT_SECRET_KEY,                                     // secret
-      { expiresIn: "30m" }                                            // options
+      {
+        userId: user._id,
+        username: user.username,
+        role: user.role,
+      },
+      process.env.JWT_SECRET_KEY,
+      {
+        expiresIn: "30m",
+      }
     );
 
-    res.status(200).json({ success: true, message: "Logged in successful", accessToken });
+    res.status(200).json({
+      success: true,
+      message: "Logged in successful",
+      accessToken,
+    });
   } catch (e) {
     console.log(e);
-    res.status(500).json({ success: false, message: "Some error occured! Please try again" });
+    res.status(500).json({
+      success: false,
+      message: "Some error occured! Please try again",
+    });
   }
 };
 ```
 
-<Callout type="warn">
-  A JWT payload is **encoded, not encrypted**. Anyone can decode it, so never put passwords or
-  secrets in it. The signature only stops it from being **tampered with**.
-</Callout>
+## The auth middleware
 
-## Auth middleware
+The client sends the token back in a header: `Authorization: Bearer <token>`.
 
 ```js title="middleware/auth-middleware.js"
 const jwt = require("jsonwebtoken");
 
 const authMiddleware = (req, res, next) => {
-  const authHeader = req.headers["authorization"]; // "Bearer <token>"
+  const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
 
   if (!token) {
@@ -183,14 +236,16 @@ const authMiddleware = (req, res, next) => {
     });
   }
 
+  //decode this token
   try {
     const decodedTokenInfo = jwt.verify(token, process.env.JWT_SECRET_KEY);
-    req.userInfo = decodedTokenInfo; // { userId, username, role, iat, exp }
+
+    req.userInfo = decodedTokenInfo;
     next();
   } catch (error) {
     return res.status(401).json({
       success: false,
-      message: "Access denied. Invalid or expired token. Please login to continue",
+      message: "Access denied. Invalid or expired token. Please login again",
     });
   }
 };
@@ -198,31 +253,9 @@ const authMiddleware = (req, res, next) => {
 module.exports = authMiddleware;
 ```
 
-<Callout title="Note">
-  The original code returns `500` with the "no token" message when verification fails. An invalid
-  or expired token is really a `401`, as shown above.
-</Callout>
-
-## Routes
-
-```js title="routes/auth-routes.js"
-const express = require("express");
-const { registerUser, loginUser, changePassword } = require("../controllers/auth-controller");
-const authMiddleware = require("../middleware/auth-middleware");
-const router = express.Router();
-
-router.post("/register", registerUser);
-router.post("/login", loginUser);
-router.post("/change-password", authMiddleware, changePassword);
-
-module.exports = router;
-```
+`jwt.verify` checks the signature and the expiry, then returns the payload. Putting it on `req.userInfo` is how every later handler knows who is calling.
 
 ```js title="routes/home-routes.js"
-const express = require("express");
-const authMiddleware = require("../middleware/auth-middleware");
-const router = express.Router();
-
 router.get("/welcome", authMiddleware, (req, res) => {
   const { username, userId, role } = req.userInfo;
 
@@ -231,18 +264,40 @@ router.get("/welcome", authMiddleware, (req, res) => {
     user: { _id: userId, username, role },
   });
 });
-
-module.exports = router;
 ```
 
-## Testing in Postman
+## A real session
 
-1. `POST /api/auth/register` with body `{ "username", "email", "password", "role"? }`
-2. `POST /api/auth/login` and copy `accessToken`
-3. `GET /api/home/welcome` with the header `Authorization: Bearer <accessToken>`
+```txt title="(shortened)"
+POST /api/auth/register  {"username":"sangam","email":"S@Gmail.com","password":"123456"}
+→ 201 {"success":true,"message":"User registered successfully!"}
 
-## Quick recap
+POST /api/auth/register  {"username":"sangam", ...}
+→ 400 {"success":false,"message":"User is already exists either with same username or same email. ..."}
 
-- Register: check duplicates (`$or`), then `bcrypt.genSalt` + `bcrypt.hash`, then save.
-- Login: `findOne`, then `bcrypt.compare`, then `jwt.sign(payload, secret, { expiresIn })`.
-- Protect routes with a middleware: read the `Bearer` token, `jwt.verify`, set `req.userInfo`, call `next()`.
+POST /api/auth/login     {"username":"sangam","password":"nope"}
+→ 400 {"success":false,"message":"Invalid credentials!"}
+
+POST /api/auth/login     {"username":"sangam","password":"123456"}
+→ 200 {"success":true,"message":"Logged in successful","accessToken":"eyJhbGciOiJIUzI1NiIs..."}
+
+GET /api/home/welcome    (no Authorization header)
+→ 401 {"success":false,"message":"Access denied. No token provided. Please login to continue"}
+
+GET /api/home/welcome    Authorization: Bearer abc.def.ghi
+→ 401 {"success":false,"message":"Access denied. Invalid or expired token. Please login again"}
+
+GET /api/home/welcome    Authorization: Bearer <token from login>
+→ 200 {"message":"Welcome to the home page","user":{"_id":"6b0f777bd5c99928d4fb9fec","username":"sangam","role":"user"}}
+```
+
+<Callout title="Fixed in the course code">
+  The original middleware answered a bad token with `500` and the message "No token provided".
+  A bad or expired token is a `401`, and now says so. It also logged every `Authorization`
+  header and decoded token to the console, which put working tokens in the server logs. Those
+  two `console.log` lines are gone.
+</Callout>
+
+## One line to remember
+
+Store a bcrypt hash and compare against it; hand out a signed JWT and verify it on every request.
