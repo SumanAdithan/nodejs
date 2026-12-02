@@ -5,9 +5,9 @@ description: Restricting routes to admins by chaining an admin middleware after 
 
 > **Source:** `7. nodejs-auth` (`middleware/admin-middleware.js`, `routes/admin-routes.js`)
 
-Once a user is **authenticated**, `req.userInfo.role` tells us **what they may do**. The `role` comes from the JWT payload, which was set from the `User.role` field (`"user"` or `"admin"`).
+## The core idea
 
-## Admin middleware
+You write this:
 
 ```js title="middleware/admin-middleware.js"
 const isAdminUser = (req, res, next) => {
@@ -20,27 +20,24 @@ const isAdminUser = (req, res, next) => {
 
   next();
 };
-
-module.exports = isAdminUser;
 ```
-
-## Chaining middlewares
-
-The order matters: `authMiddleware` must run **first**, because it's what sets `req.userInfo`.
 
 ```js title="routes/admin-routes.js"
-const express = require("express");
-const authMiddleware = require("../middleware/auth-middleware");
-const adminMiddleware = require("../middleware/admin-middleware");
-
-const router = express.Router();
-
 router.get("/welcome", authMiddleware, adminMiddleware, (req, res) => {
-  res.json({ message: "Welcome to the admin page" });
+  res.json({
+    message: "Welcome to the admin page",
+  });
 });
-
-module.exports = router;
 ```
+
+What actually happens:
+
+```txt
+GET /api/admin/welcome  (user's token)   → 403 {"success":false,"message":"Access denied! Admin rights required."}
+GET /api/admin/welcome  (admin's token)  → 200 {"message":"Welcome to the admin page"}
+```
+
+Authorization is one more [middleware](/docs/part-1/express/middleware) in the chain. It reads what the auth middleware put on `req` and decides whether to call `next()`.
 
 ```mermaid
 flowchart LR
@@ -52,13 +49,13 @@ flowchart LR
     H --> OK([200 Response])
 ```
 
-<Callout>
-  To test it, register a user with `"role": "admin"`, log in, and call `GET /api/admin/welcome`
-  with that token. A normal user's token gets `403`.
-</Callout>
+### What that explains
 
-## Quick recap
+1. **Why the order is `auth, admin`.** `req.userInfo` doesn't exist until `authMiddleware` sets it. Swap them, and `req.userInfo.role` throws because `userInfo` is `undefined`.
+2. **Why the role comes from the token, not the database.** `role` was put in the JWT at login, so checking it costs no database query. The flip side: change someone's role and the old token keeps the old role until it expires.
+3. **Why `401` vs `403`.** `401` means "I don't know who you are" (auth failed). `403` means "I know who you are, and you're not allowed" (role check failed).
+4. **Why it works on any route.** It's just a function. The same `adminMiddleware` guards upload and delete in `image-routes.js`.
 
-- Put the role in the JWT payload at login.
-- Check it in a separate middleware and return `403` if it's not allowed.
-- Chain them: `router.get(path, auth, admin, handler)`.
+## One line to remember
+
+Authentication says who you are; authorization is the next middleware asking if that's enough.
