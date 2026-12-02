@@ -5,24 +5,24 @@ description: Working with file and directory paths safely across operating syste
 
 > **Source:** `1. node-tutorial/4. path-module`
 
-`path` is a built-in module for working with file paths. It handles `/` vs `\` across operating systems, so you never have to concatenate path strings by hand.
+## The core idea
+
+You could write this:
+
+```js
+const filePath = __dirname + "/data/example.txt"; // breaks on "\" vs "/", double slashes...
+```
+
+`path` does it for you:
 
 ```js
 const path = require("path");
+const filePath = path.join(__dirname, "data", "example.txt");
 ```
 
-## Methods
+A path is just a string. `path` splits and joins those strings using the right separator for the OS.
 
-| Method                     | What it does                                          |
-| -------------------------- | ----------------------------------------------------- |
-| `path.dirname(p)`          | Folder part of a path                                 |
-| `path.basename(p)`         | File name (with extension)                            |
-| `path.extname(p)`          | File extension (`.js`)                                |
-| `path.join(...parts)`      | Joins segments with the right separator               |
-| `path.resolve(...parts)`   | Builds an **absolute** path (from the current working dir) |
-| `path.normalize(p)`        | Cleans up `..`, `.` and duplicate separators          |
-
-## Example
+## One file, every method
 
 ```js title="index.js"
 const path = require("path");
@@ -32,29 +32,44 @@ console.log("File name", path.basename(__filename));
 console.log("file extension", path.extname(__filename));
 
 const joinPath = path.join("/user", "documents", "node", "projects");
-console.log("Joined path", joinPath); // /user/documents/node/projects
+console.log("Joined path", joinPath);
 
 const resolvePath = path.resolve("user", "documents", "node", "project");
-console.log("Resolve path:", resolvePath); // <cwd>/user/documents/node/project
+console.log("Resolve path:", resolvePath);
 
 const normalizePath = path.normalize("/user/.documents/../node/projects");
-console.log("normalizePath", normalizePath); // /user/node/projects
+console.log("normalizePath", normalizePath);
 ```
 
-<Callout title="join vs resolve">
-  `join` just glues segments together, so it can return a relative path. `resolve` always returns
-  an absolute path, starting from the current working directory if no segment is absolute.
-</Callout>
+```txt title="node index.js (macOS/Linux, run from /app/4. path-module)"
+Directory name: /app/4. path-module
+File name index.js
+file extension .js
+Joined path /user/documents/node/projects
+Resolve path: /app/4. path-module/user/documents/node/project
+normalizePath /user/node/projects
+```
 
-## Common pattern
+On Windows the same code prints `\` separators, and absolute paths start with a drive letter (`C:\...`). That's the whole point: the code doesn't change.
+
+### What that explains
+
+1. **`dirname`, `basename` and `extname` just cut the string.** Folder part, file part, extension part. Nothing touches the disk.
+2. **`join` glues segments and nothing else.** Start relative and the result stays relative:
+   ```js
+   path.join("data", "example.txt"); // "data/example.txt"
+   ```
+3. **`resolve` always returns an absolute path.** When no segment starts with `/`, it starts from the folder you ran `node` in (`process.cwd()`). That's why the output above starts with `/app/4. path-module`.
+4. **`normalize` cleans up `.` and `..`.** `.documents` is a normal folder name, and the `..` after it cancels it out.
+
+## The pattern you'll use most
 
 ```js
 const filePath = path.join(__dirname, "data", "example.txt");
 ```
 
-This always points to `data/example.txt` next to the current file, no matter where you run `node` from.
+`__dirname` is the folder of the current file. So this always points next to the file, no matter which folder you run `node` from.
 
-## Quick recap
+## One line to remember
 
-- Always build paths with `path.join(__dirname, ...)`.
-- Use `dirname`, `basename` and `extname` to pull a path apart.
+Build paths with `path.join(__dirname, ...)`, never with `+`.
