@@ -5,9 +5,9 @@ description: Passing functions as arguments, error-first callbacks, and why deep
 
 > **Source:** `1. node-tutorial/7. callbacks`
 
-## What is a callback?
+## The core idea
 
-A **callback** is a function passed to another function, which calls it later.
+You write this:
 
 ```js
 function person(name, callbackFn) {
@@ -20,39 +20,69 @@ function address() {
 }
 
 person("Sangam Mukherjee", address);
-// Hello Sangam Mukherjee
-// India
 ```
 
-## Async callbacks (error-first)
+What actually happens:
 
-Node's async APIs take a callback whose **first argument is the error** and second is the result.
+```txt
+Hello Sangam Mukherjee
+India
+```
 
-```js
+You don't call `address` yourself. You hand it to `person`, and `person` decides when to call it. That's a callback.
+
+### What that explains
+
+1. **`person` is the whole mechanism.** A callback isn't a special feature. It's a function passed as an argument and called later with `callbackFn()`.
+2. **Async APIs work the same way, just "later" means "when the work is done".** `fs.readFile` takes your function and calls it once the file has been read.
+3. **The result can't be returned, so it's passed in.** `readFile` has already returned by the time the file is read, so the data arrives as the callback's argument.
+4. **Errors arrive the same way.** Node's convention is **error-first**: the first argument is the error (or `null`), the second is the result.
+
+## Error-first callbacks
+
+```js title="index.js"
 const fs = require("fs");
+const path = require("path");
 
-fs.readFile("input.txt", "utf8", (err, data) => {
+const inputFile = path.join(__dirname, "input.txt");
+
+person("Sangam Mukherjee", address);
+
+fs.readFile(inputFile, "utf8", (err, data) => {
   if (err) {
     console.error("Error reading file", err);
     return;
   }
+
   console.log(data);
 });
 ```
 
+```txt title="node index.js"
+Hello Sangam Mukherjee
+India
+callback logic concepts
+```
+
+The file content prints last: `person` calls its callback right away, but `readFile` calls it after the read.
+
 <Callout>
-  Always check `err` first and `return` early. Otherwise the success code runs even after a
+  Check `err` first and `return`. Without the `return`, the success code also runs after a
   failure.
 </Callout>
 
 ## Callback hell
 
-When each async step depends on the one before, callbacks nest inside callbacks. Here: read a file, uppercase it, write it, then read it back.
+When each step needs the previous one's result, the next step has to go **inside** the previous callback. Read the file, uppercase it, write it, read it back:
 
 ```js title="callback-hell.js"
 const fs = require("fs");
+const path = require("path");
 
-fs.readFile("input.txt", "utf8", (err, data) => {
+const inputFile = path.join(__dirname, "input.txt");
+const outputFile = path.join(__dirname, "output.txt");
+
+fs.readFile(inputFile, "utf8", (err, data) => {
   if (err) {
     console.error("Error reading file", err);
     return;
@@ -60,7 +90,7 @@ fs.readFile("input.txt", "utf8", (err, data) => {
 
   const modifyFileData = data.toUpperCase();
 
-  fs.writeFile("output.txt", modifyFileData, (err) => {
+  fs.writeFile(outputFile, modifyFileData, (err) => {
     if (err) {
       console.error("Error writing file", err);
       return;
@@ -68,29 +98,27 @@ fs.readFile("input.txt", "utf8", (err, data) => {
 
     console.log("data written to the new file");
 
-    fs.readFile("output.txt", "utf8", (err, data) => {
+    fs.readFile(outputFile, "utf8", (err, data) => {
       if (err) {
         console.error("Error reading file", err);
         return;
       }
 
-      console.log(data); // CALLBACK LOGIC CONCEPTS
+      console.log(data);
     });
   });
 });
 ```
 
-<Callout type="warn" title="Problems with callback hell">
-  - Code drifts to the right (the "pyramid of doom").
-  - Error handling is repeated at every level.
-  - Hard to read, change and debug.
+```txt title="node callback-hell.js"
+data written to the new file
+CALLBACK LOGIC CONCEPTS
+```
 
-  The fix: [Promises](/docs/part-1/async-javascript/promises), then
-  [async/await](/docs/part-1/async-javascript/async-await).
-</Callout>
+Three steps, three levels deep, three copies of the error check. Every extra step pushes the code further right.
 
-## Quick recap
+The fix is to return an object that represents the future result, instead of passing a function in. That's a [promise](/docs/part-1/async-javascript/promises).
 
-- A callback is a function passed in to be called later.
-- Node uses **error-first** callbacks: `(err, result) => {}`.
-- Nested dependent callbacks lead to callback hell. Use promises or async/await instead.
+## One line to remember
+
+A callback is a function you hand over to be called later; Node's are `(err, result) => {}`.
