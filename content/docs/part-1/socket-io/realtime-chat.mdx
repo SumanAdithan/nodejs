@@ -5,35 +5,50 @@ description: Two-way, real-time communication between server and browser with So
 
 > **Source:** `9. nodejs-socket`
 
-## Why sockets?
+## The core idea
 
-With HTTP, the **client asks** and the server answers, and that's it. With **WebSockets**, a connection stays open and **either side can send data at any time**. That's what chat, notifications, live dashboards and multiplayer games need.
+You write this in the browser:
 
-**Socket.IO** wraps WebSockets with an easy **event** API (`on` / `emit`, like the [Event Emitter](/docs/part-1/async-javascript/event-emitter)).
-
-```bash
-npm i express socket.io
+```js
+socket.emit("chatMessage", { userName, text: "hi Ben" });
 ```
 
-## Emit cheatsheet
+And this on the server:
 
-| Call                     | Sends to                               |
-| ------------------------ | -------------------------------------- |
-| `socket.emit(evt, data)` | Only this one client (or server, from the client) |
-| `io.emit(evt, data)`     | **All** connected clients              |
-| `socket.on(evt, fn)`     | Listen for an event from that client   |
-| `io.on("connection", fn)`| Runs for each new client               |
-| `"disconnect"`           | Built-in event when a client leaves    |
+```js
+socket.on("chatMessage", (message) => {
+  io.emit("chatMessage", message);
+});
+```
+
+What every connected browser receives:
+
+```txt
+chatMessage {"userName":"Asha","text":"hi Ben"}
+```
+
+It's the [Event Emitter](/docs/part-1/async-javascript/event-emitter) across the network: `emit` on one side fires `on` on the other side, with the data you passed.
+
+### What that explains
+
+1. **Why the server can talk first.** With plain HTTP the browser asks and the server answers, once. A socket connection stays open, so the server can `emit` whenever it likes: someone joined, someone left, a new message.
+2. **Why event names are just strings you invent.** `join`, `chatMessage`, `userList` aren't built in. Both sides only have to agree on the names. (`connection` and `disconnect` are the built-in ones.)
+3. **Why there are two kinds of `emit` on the server.** `socket` is **one** connection; `io` is **all** of them:
+   ```js
+   socket.emit("x", data); // only this client
+   io.emit("x", data);     // every connected client, including the sender
+   ```
+4. **Why `socket.userName` works.** Each connection gets its own `socket` object for its whole life, so you can store things on it at `join` and read them at `disconnect`.
 
 ## Events in this app
 
-| Event         | Direction        | Payload                 |
-| ------------- | ---------------- | ----------------------- |
-| `join`        | client → server  | `userName`              |
-| `userJoined`  | server → all     | `userName`              |
-| `userList`    | server → all     | `string[]`              |
-| `chatMessage` | both ways        | `{ userName, text }`    |
-| `userLeft`    | server → all     | `userName`              |
+```txt
+join         client → server   "Asha"
+userJoined   server → all      "Asha"
+userList     server → all      ["Asha","Ben"]
+chatMessage  both ways         {"userName":"Asha","text":"hi Ben"}
+userLeft     server → all      "Ben"
+```
 
 ```mermaid
 sequenceDiagram
@@ -43,7 +58,7 @@ sequenceDiagram
 
     A->>S: connect (io connection)
     A->>S: emit join (userName)
-    S->>S: users.add(userName)
+    S->>S: users.set(socket.id, userName)
     S->>All: io.emit userJoined (userName)
     S->>All: io.emit userList (users)
 
@@ -51,7 +66,7 @@ sequenceDiagram
     S->>All: io.emit chatMessage (userName, text)
 
     A--xS: disconnect
-    S->>S: users.delete(userName)
+    S->>S: users.delete(socket.id)
     S->>All: io.emit userLeft (userName)
     S->>All: io.emit userList (users)
 ```
@@ -64,47 +79,49 @@ const http = require("http");
 const socketIo = require("socket.io");
 
 const app = express();
+
 const server = http.createServer(app);
 
-// initiate socket.io and attach it to the http server
+//initiate socket.io and attch this to the http server
 const io = socketIo(server);
 
-app.use(express.static("public")); // serves public/index.html
+app.use(express.static("public"));
 
-const users = new Set();
+//socket id -> user name (two people may pick the same name)
+const users = new Map();
 
 io.on("connection", (socket) => {
   console.log("A user is now connected");
 
-  // handle users when they join the chat
+  //handle users when they will join the chat
   socket.on("join", (userName) => {
-    users.add(userName);
+    users.set(socket.id, userName);
     socket.userName = userName;
 
-    // broadcast to all clients that a new user has joined
+    //broadcast to all clients/users that a new user has joined
     io.emit("userJoined", userName);
 
-    // send the updated user list to all clients
-    io.emit("userList", Array.from(users));
+    //Send the updated user list to all clients
+    io.emit("userList", Array.from(users.values()));
   });
 
-  // handle incoming chat message
+  //handle incoming chat message
   socket.on("chatMessage", (message) => {
-    // broadcast the received message to all connected clients
+    //broadcast the received message to all connected clients
     io.emit("chatMessage", message);
   });
 
-  // handle user disconnection
+  //handle user disconnection
   socket.on("disconnect", () => {
     console.log("An User is disconnected", socket.userName);
 
-    users.forEach((user) => {
-      if (user === socket.userName) {
-        users.delete(user);
-        io.emit("userLeft", user);
-        io.emit("userList", Array.from(users));
-      }
-    });
+    if (users.has(socket.id)) {
+      users.delete(socket.id);
+
+      io.emit("userLeft", socket.userName);
+
+      io.emit("userList", Array.from(users.values()));
+    }
   });
 });
 
@@ -114,82 +131,113 @@ server.listen(PORT, () => {
 });
 ```
 
-<Callout>
-  Socket.IO attaches to the **http server**, not the Express `app`. That's why we create
-  `http.createServer(app)` and call `server.listen()` instead of `app.listen()`.
+Socket.IO attaches to the **HTTP server**, not to the Express `app`. That's why the code builds `http.createServer(app)` and calls `server.listen()` instead of `app.listen()`. Express still serves `public/index.html`, and Socket.IO serves its own client script at `/socket.io/socket.io.js`.
+
+<Callout title="Fixed in the course code">
+  The original kept a `Set` of **names**. When two people picked the same name and one left,
+  `delete(name)` removed both from the online list. The list is now a `Map` keyed by each
+  connection's `socket.id`, so only the person who left disappears.
 </Callout>
 
 ## Client
 
-```html title="public/index.html"
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chat App</title>
-  </head>
-  <body>
-    <div id="user-list">
-      <h3>Online Users</h3>
-      <ul id="users"></ul>
-    </div>
-    <div id="chat"></div>
-    <form id="message-form">
-      <input type="text" id="message-input" placeholder="Enter your message" required />
-      <button type="submit">Send</button>
-    </form>
+```html title="public/index.html (shortened)"
+<div id="user-list">
+  <h3>Online Users</h3>
+  <ul id="users"></ul>
+</div>
+<div id="chat"></div>
+<form id="message-form">
+  <input type="text" id="message-input" placeholder="Enter your message" required />
+  <button type="submit">Send</button>
+</form>
 
-    <!-- served automatically by socket.io -->
-    <script src="/socket.io/socket.io.js"></script>
-    <script>
-      const socket = io();
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
 
-      const chat = document.getElementById("chat");
-      const usersList = document.getElementById("users");
-      const messageForm = document.getElementById("message-form");
-      const messageInput = document.getElementById("message-input");
+  const chat = document.getElementById("chat");
+  const usersList = document.getElementById("users");
+  const messageForm = document.getElementById("message-form");
+  const messageInput = document.getElementById("message-input");
 
-      const userName = prompt("Enter your username");
-      socket.emit("join", userName);
+  const userName = prompt("Enter your username");
 
-      socket.on("userJoined", (user) => addMessage(`${user} has joined the chat`));
-      socket.on("userLeft", (user) => addMessage(`${user} has left the chat`));
+  socket.emit("join", userName);
 
-      socket.on("userList", (users) => {
-        usersList.innerHTML = users.map((user) => `<li>${user}</li>`).join("");
+  socket.on("userJoined", (user) => {
+    addMessage(`${user} has joined the chat`);
+  });
+
+  socket.on("userLeft", (user) => {
+    addMessage(`${user} has left the chat`);
+  });
+
+  socket.on("userList", (users) => {
+    //textContent, not innerHTML, so a name can't inject HTML/scripts
+    usersList.replaceChildren(
+      ...users.map((user) => {
+        const li = document.createElement("li");
+        li.textContent = user;
+        return li;
+      })
+    );
+  });
+
+  //Listen for chatmessage events from the server
+  socket.on("chatMessage", (message) => {
+    addMessage(`${message.userName}: ${message.text}`);
+  });
+
+  //handle form submission
+  messageForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+
+    const extactMessageText = messageInput.value.trim();
+
+    if (extactMessageText) {
+      socket.emit("chatMessage", {
+        userName,
+        text: extactMessageText,
       });
 
-      // listen for chatMessage events from the server
-      socket.on("chatMessage", (message) => {
-        addMessage(`${message.userName}: ${message.text}`);
-      });
+      messageInput.value = "";
+    }
+  });
 
-      // handle form submission
-      messageForm.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const text = messageInput.value.trim();
-        if (text) {
-          socket.emit("chatMessage", { userName, text });
-          messageInput.value = "";
-        }
-      });
+  function addMessage(input) {
+    const messageElement = document.createElement("div");
+    messageElement.textContent = input;
+    chat.appendChild(messageElement);
 
-      function addMessage(input) {
-        const messageElement = document.createElement("div");
-        messageElement.textContent = input;
-        chat.appendChild(messageElement);
-        chat.scrollTop = chat.scrollHeight; // scroll to bottom
-      }
-    </script>
-  </body>
-</html>
+    //scroll to the bottom of the chat container
+    chat.scrollTop = chat.scrollHeight;
+  }
+</script>
 ```
 
-Open `http://localhost:3000` in two browser tabs to watch messages arrive in real time.
+<Callout type="warn" title="Fixed in the course code">
+  The original built the user list with `innerHTML` and the raw names. Anyone joining as
+  `<img src=x onerror=...>` would run that code in every other user's browser. The messages were
+  already safe because `addMessage` uses `textContent`; the list now does the same.
+</Callout>
 
-## Quick recap
+## A real session
 
-- `const io = socketIo(http.createServer(app))`, then `server.listen()`
-- `io.on("connection", socket => { socket.on(...) })`
-- `socket.emit` = one client, `io.emit` = everyone. Clean up on `"disconnect"`.
+Two clients, Asha and Ben. Asha joins, Ben joins, Asha says hi, Ben leaves. What Asha's browser receives:
+
+```txt
+userJoined "Asha"
+userList ["Asha"]
+userJoined "Ben"
+userList ["Asha","Ben"]
+chatMessage {"userName":"Asha","text":"hi Ben"}
+userLeft "Ben"
+userList ["Asha"]
+```
+
+Asha gets her own message back too, because `io.emit` includes the sender. To try it yourself, open `http://localhost:3000` in two tabs.
+
+## One line to remember
+
+`emit` on one side fires `on` on the other; `socket.emit` reaches one client, `io.emit` reaches all.
