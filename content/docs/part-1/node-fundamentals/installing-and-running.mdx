@@ -5,14 +5,7 @@ description: Install Node.js and run your first JavaScript files outside the bro
 
 > **Source:** `1. node-tutorial/1. hello-world-node`
 
-## What is Node.js?
-
-Node.js is a **JavaScript runtime** built on Chrome's V8 engine. It runs JavaScript **outside the browser**, so you can build servers, CLIs, scripts and APIs with JavaScript.
-
-- **Single-threaded** and **non-blocking (async)**: slow work like I/O, timers and network calls runs in the background while your code keeps going.
-- No browser APIs (`window`, `document`). Instead you get Node APIs (`fs`, `http`, `path`, …).
-
-## Installing
+## Install
 
 <Steps>
 <Step>
@@ -28,7 +21,26 @@ npm -v
 </Step>
 </Steps>
 
-## Running a JavaScript file
+## Run a file
+
+```js title="sum.js"
+function sum(num1, num2) {
+  return num1 + num2;
+}
+
+console.log(sum(2, 3));
+```
+
+```bash
+node sum.js
+# 5
+```
+
+Node.js is JavaScript outside the browser. You get `fs`, `http` and `path` instead of `window` and `document`.
+
+## The first surprise
+
+You write this:
 
 ```js title="index.js"
 console.log("hello js");
@@ -43,38 +55,23 @@ setTimeout(() => {
 console.log("this is the last line of the sync code");
 ```
 
-```bash
-node index.js
-```
+What actually happens:
 
-Output:
-
-```txt
+```txt title="node index.js"
 hello js
 [ 1, 2, 3, 4 ] array
 this is the last line of the sync code
 this message is delayed by 2 seconds
 ```
 
-<Callout title="Why does the last line print before the timeout?">
-  `setTimeout` is **async**. Node schedules it and moves on, so all the synchronous code runs
-  first. The callback runs about 2 seconds later. This non-blocking behaviour is the core idea
-  of Node.js.
-</Callout>
+`setTimeout` doesn't pause anything. It hands the function to Node to call later, and your code keeps going.
 
-```js title="sum.js"
-function sum(num1, num2) {
-  return num1 + num2;
-}
+### What that explains
 
-console.log(sum(2, 3)); // 5
-```
+1. **Why the last line prints third.** All the synchronous lines run first. The timer callback runs about 2 seconds later.
+2. **Why Node doesn't freeze on slow work.** Timers, file reads and network calls all work like this: start the work, keep going, get called back. One thread can serve many requests.
+3. **Why the process waits before exiting.** Node stays alive until no timers or other pending work are left, so the script ends after the delayed message.
 
-```bash
-node sum.js
-```
+## One line to remember
 
-## Quick recap
-
-- `node -v` checks the installed version. `node <file>.js` runs a file.
-- Synchronous code runs first. Async callbacks (`setTimeout`, I/O) run later.
+Sync code runs top to bottom first; async callbacks run later, when their work is done.
