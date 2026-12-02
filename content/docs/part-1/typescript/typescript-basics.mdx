@@ -32,7 +32,7 @@ TypeScript is JavaScript with type notes. `tsc` checks the notes, then deletes t
 ### What that explains
 
 1. **Why type errors appear before you run anything.** `tsc` reads the notes and stops on a mismatch:
-   ```txt
+   ```txt title="(shortened)"
    multiply("2", 3);
    error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.
    ```
@@ -138,7 +138,7 @@ const product1: Product = {
 
 `readonly` is checked by `tsc` too:
 
-```txt
+```txt title="(shortened)"
 user.createdAt = new Date();
 error TS2540: Cannot assign to 'createdAt' because it is a read-only property.
 ```
