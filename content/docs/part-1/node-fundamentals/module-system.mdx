@@ -5,21 +5,53 @@ description: Splitting code into files with module.exports and require (CommonJS
 
 > **Source:** `1. node-tutorial/2. node-module-system`
 
-## The idea
+## The core idea
 
-Every file in Node.js is a **module** with its own scope. Variables and functions stay private unless you **export** them.
+You write this:
 
-- `module.exports`: what a file exposes
-- `require(path)`: imports another module's exports
+```js title="first-module.js"
+function add(a, b) {
+  return a + b;
+}
+// subtract and divide are defined the same way (full file below)
 
-## Exporting
+module.exports = { add, subtract, divide };
+```
+
+```js title="index.js"
+const firstModule = require("./first-module");
+console.log(firstModule);
+```
+
+`index.js` gets back the exact object you assigned:
+
+```txt
+{
+  add: [Function: add],
+  subtract: [Function: subtract],
+  divide: [Function: divide]
+}
+```
+
+A file shares exactly one thing, its `module.exports` object, and `require` returns that object.
+
+### What that explains
+
+1. **Anything not on `module.exports` is invisible.** A helper function or a `const` that you don't put on the object can't be reached from another file.
+2. **Importing is just reading properties.** `firstModule.add` is a normal property access, so destructuring works too:
+   ```js
+   const { add, divide } = require("./first-module");
+   ```
+3. **Errors cross files like normal function calls.** `divide` throws inside `first-module.js`, and the `try/catch` in `index.js` catches it. Nothing special happens at the file boundary.
+
+## Exporting & importing
 
 ```js title="first-module.js"
 function add(a, b) {
   return a + b;
 }
 
-function substract(a, b) {
+function subtract(a, b) {
   return a - b;
 }
 
@@ -32,51 +64,82 @@ function divide(a, b) {
 
 module.exports = {
   add,
-  substract,
+  subtract,
   divide,
 };
 ```
 
-## Importing
-
 ```js title="index.js"
 const firstModule = require("./first-module");
 
-console.log(firstModule.add(10, 20)); // 30
+console.log(firstModule.add(10, 20));
 
 try {
   console.log("trying to divide by zero");
-  let result = firstModule.divide(0, 10);
+  let result = firstModule.divide(10, 0);
   console.log(result, "result");
 } catch (error) {
   console.log("Caught an error", error.message);
 }
 ```
 
-<Callout>
-  Local files need a relative path (`./first-module`). The `.js` extension is optional. Built-in
-  and npm modules use just the name (`require("fs")`, `require("lodash")`).
-</Callout>
+```txt title="node index.js"
+30
+trying to divide by zero
+Caught an error Divide by zero is not allowed
+```
+
+Local files start with `./` or `../`, and `.js` is optional. Built-in and npm modules use just the name: `require("fs")`, `require("lodash")`.
 
 ## The module wrapper
 
-Before running your file, Node wraps it in a function like this:
+You write this:
+
+```js title="first-module.js"
+const secret = 42;
+
+function add(a, b) {
+  return a + b;
+}
+
+module.exports = { add };
+```
+
+Node actually runs this:
 
 ```js
 (function (exports, require, module, __filename, __dirname) {
-  // your module code goes here
+  const secret = 42;
+
+  function add(a, b) {
+    return a + b;
+  }
+
+  module.exports = { add };
 });
 ```
 
-That's why every module has its own scope, and why these work without importing them:
+Node puts your whole file inside a function. That's the entire "module wrapper".
 
-| Variable     | Meaning                                       |
-| ------------ | --------------------------------------------- |
-| `exports`    | Shortcut reference to `module.exports`        |
-| `require`    | Function to import modules                    |
-| `module`     | The current module object                     |
-| `__filename` | Absolute path of the current file             |
-| `__dirname`  | Absolute path of the folder holding the file  |
+### What that one trick explains
+
+1. **Why variables are private.** `secret` is a local variable of a function, so nothing outside can see it. Two files can each have a `const secret` without clashing.
+2. **Where `require`, `module`, `__filename` and `__dirname` come from.** They're the function's parameters, and Node passes the values in when it calls your file:
+   ```js
+   yourFile(module.exports, require, module, "/app/first-module.js", "/app");
+   ```
+3. **How `require` gets your exports.** Node creates a `module` object, calls your file with it, and returns `module.exports` when the call finishes:
+   ```js
+   // simplified, not Node's real source
+   function require(path) {
+     const module = { exports: {} };
+     yourFile(module.exports, require, module, filename, dirname);
+     return module.exports;
+   }
+   ```
+4. **Why `exports` exists at all.** It's the first argument, and Node passes `module.exports` into it. So inside your file, `exports` and `module.exports` start out as the same object.
+
+You can see the injected values with your own files:
 
 ```js title="wrapper-explorer.js"
 console.log("Node module wrapper demo");
@@ -100,14 +163,74 @@ console.log("__dirname in wrapper demo", __dirname);
 wrapperExplorer.greet("Sangam Mukherjee");
 ```
 
-<Callout title="Note">
-  The code in a required module runs once, the first time it's required. So
-  `wrapper-explorer.js`'s logs print **before** `wrapper-demo.js`'s logs.
+Each file gets its own values, because each file is a separate function call.
+
+## Runs once, then cached
+
+Add one check to the fake `require`:
+
+```js
+// simplified, not Node's real source
+const cache = {};
+
+function require(path) {
+  const filename = resolve(path); // "./wrapper-explorer" → "/app/wrapper-explorer.js"
+  if (cache[filename]) return cache[filename].exports; // already loaded: skip the call
+
+  const module = { exports: {} };
+  cache[filename] = module;
+  yourFile(module.exports, require, module, filename, dirname(filename));
+  return module.exports;
+}
+```
+
+Two things follow from this.
+
+**The required file runs first, right at the `require` line.** `require` calls the file's function before returning, so `wrapper-explorer.js` logs before the rest of `wrapper-demo.js`:
+
+```txt title="node wrapper-demo.js (shortened)"
+Node module wrapper demo
+__filename in wrapper explorer /app/wrapper-explorer.js
+__dirname in wrapper explorer /app
+in wrapper demo.js file
+__filename in wrapper demo /app/wrapper-demo.js
+__dirname in wrapper demo /app
+Hello Sangam Mukherjee
+```
+
+**It runs only once.** The second `require` hits the cache, so the logs don't repeat and both variables point to the same object:
+
+```js
+const a = require("./wrapper-explorer"); // logs the 3 lines
+const b = require("./wrapper-explorer"); // logs nothing
+console.log(a === b); // true
+```
+
+## The `exports = {...}` trap
+
+```js title="first-module.js"
+function add(a, b) {
+  return a + b;
+}
+
+exports = { add }; // ❌ require("./first-module") returns {}
+```
+
+`exports` is only a parameter. Reassigning it points the local variable at a new object, but `require` returns `module.exports`, which is still the original empty `{}`.
+
+Adding a property works, because it changes the shared object instead of replacing it:
+
+```js
+exports.add = add;               // ✅ same object as module.exports
+module.exports.greet = function () {}; // ✅ what wrapper-explorer.js does
+module.exports = { add };        // ✅ replaces what require returns
+```
+
+<Callout title="Rule of thumb">
+  Use `module.exports = {...}` to export several things at once. Only use `exports.name = ...` if
+  you never reassign `exports`.
 </Callout>
 
-## Quick recap
+## One line to remember
 
-- One file = one module with its own scope.
-- Export with `module.exports = {...}` or `module.exports.name = ...`.
-- Import with `require("./path")`.
-- `__filename` and `__dirname` come from the module wrapper.
+Your file is a function's body, and `require` calls that function once and returns `module.exports`.

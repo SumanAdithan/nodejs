@@ -5,13 +5,9 @@ description: Setting up an Express app, routing, route params, app settings and 
 
 > **Source:** `2. express-tutorial` (`index.js`, `routes-example.js`, `app-module.js`)
 
-**Express** is a minimal web framework on top of Node's `http` module. It gives you routing, middleware, and helpers like `res.json()`.
+## The core idea
 
-```bash
-npm i express
-```
-
-## Hello world
+You write this:
 
 ```js title="index.js"
 const express = require("express");
@@ -28,14 +24,34 @@ app.listen(port, () => {
 });
 ```
 
-## Routing
+Express does roughly this:
 
-`app.METHOD(path, handler)`, where METHOD is `get`, `post`, `put`, `delete`, …
+```js
+// simplified: not Express's real source
+const routes = [];
+app.get = (path, handler) => routes.push({ method: "GET", path, handler });
+
+http.createServer((req, res) => {
+  const route = routes.find((r) => r.method === req.method && matches(r.path, req.url));
+  if (route) route.handler(req, res);
+  else res.end(`Cannot ${req.method} ${req.url}`); // 404
+});
+```
+
+`app.get` doesn't answer anything. It adds a route to a list. On each request Express runs the [HTTP module](/docs/part-1/node-fundamentals/http-module)'s one function for you and calls the first route that matches.
+
+### What that explains
+
+1. **Why unknown URLs get a 404 for free.** No route matches, so Express sends `404 Cannot GET /nope`.
+2. **Why the method matters.** `app.get("/a")` only matches `GET`. A `POST /a` also gets a 404.
+3. **Why order matters.** The first match wins. A later route with the same path only runs if an earlier one calls `next()`.
+4. **Why `res.send` and `res.json` exist.** They're helpers on top of `res.writeHead` + `res.end`: they set the status, the `Content-Type` and the body in one call.
+
+## Routes with params
+
+`/:productId` matches any value in that position and puts it on `req.params`:
 
 ```js title="routes-example.js"
-const express = require("express");
-const app = express();
-
 // root route
 app.get("/", (req, res) => {
   res.send("Welcome to our home page");
@@ -51,7 +67,7 @@ app.get("/products", (req, res) => {
   res.json(products);
 });
 
-// get a single product (route param)
+// get a single product
 app.get("/products/:productId", (req, res) => {
   console.log("req.params", req.params);
 
@@ -70,42 +86,41 @@ app.get("/products/:productId", (req, res) => {
     res.status(404).send("product is not found! please try with different id");
   }
 });
-
-app.listen(3000, () => console.log("Server is now running at port 3000"));
 ```
 
-<Callout>
-  `req.params` values are always **strings**. Convert them (`parseInt`) before comparing with
-  numbers.
-</Callout>
+```txt title="(shortened)"
+GET /products/2  → 200 {"id":2,"label":"Product 2"}
+GET /products/9  → 404 product is not found! please try with different id
 
-## Request & response cheatsheet
+server log:
+req.params { productId: '2' }
+req.params { productId: '9' }
+```
 
-| Request         | Meaning                                    |
-| --------------- | ------------------------------------------ |
-| `req.params`    | URL params: `/products/:productId`         |
-| `req.query`     | Query string: `?page=2&limit=10`           |
-| `req.body`      | Request body (needs `express.json()` middleware) |
-| `req.headers`   | Request headers                            |
-| `req.method`, `req.url` | HTTP method and path               |
+`productId` is `'2'`, a **string**: it was cut out of the URL, and URLs are text. That's why the code calls `parseInt` before comparing it with the numeric `id`.
 
-| Response               | Meaning                                |
-| ---------------------- | -------------------------------------- |
-| `res.send(data)`       | Send text/HTML                         |
-| `res.json(obj)`        | Send JSON                              |
-| `res.status(code)`     | Set status (chainable: `res.status(404).json(...)`) |
-| `res.render(view, data)` | Render a template (EJS)              |
+Where else request data lives:
 
-## App-level settings & error handler
+```js
+req.params  // /products/:productId → { productId: "2" }
+req.query   // /images?page=2       → { page: "2" }   (also strings)
+req.body    // JSON body            → only with app.use(express.json())
+```
+
+## Settings and the error handler
 
 ```js title="app-module.js"
 const express = require("express");
+
 const app = express();
 
-// application level settings
+//application level settings
 app.set("view engine", "ejs");
 
-// routing
+//parse JSON request bodies into req.body
+app.use(express.json());
+
+//routing
 app.get("/", (req, res) => {
   res.send("home page");
 });
@@ -117,23 +132,20 @@ app.post("/api/data", (req, res) => {
   });
 });
 
-// error-handling middleware (4 arguments!)
 app.use((err, req, res, next) => {
   console.log(err.stack);
   res.status(500).send("something went wrong");
 });
-
-app.listen(3000, () => console.log("Server is now running at port 3000"));
 ```
 
-<Callout title="Error middleware">
-  Express treats a middleware with **4 parameters** `(err, req, res, next)` as an error handler.
-  Register it **after** all routes.
-</Callout>
+```txt
+POST /api/data  {"name":"book"}
+→ 200 {"message":"Data received","data":{"name":"book"}}
+```
 
-## Quick recap
+- `app.set` stores app-wide settings, like which template engine to use. See [EJS](/docs/part-1/express/ejs-templates).
+- A function with **4 parameters** `(err, req, res, next)` is an error handler. Express calls it when a route throws, so register it after the routes.
 
-- `const app = express()`, then `app.get/post/put/delete(path, handler)`, then `app.listen(port)`
-- Route params with `/:id` → `req.params.id`
-- Use `res.json()` for APIs and `res.status(code)` for status codes.
-- `app.set()` for settings. A 4-arg `app.use()` is the error handler.
+## One line to remember
+
+`app.get(path, fn)` adds a route to a list; Express calls the first one that matches the method and URL.

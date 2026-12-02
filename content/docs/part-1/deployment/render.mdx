@@ -45,13 +45,13 @@ Make sure `.env` and `node_modules` are in `.gitignore`, then push the project t
 <Step>
 Fill in the settings:
 
-| Setting         | Value                                         |
-| --------------- | --------------------------------------------- |
-| Root Directory  | Project folder (if the repo has many projects) |
-| Runtime         | Node                                          |
-| Build Command   | `npm install`                                 |
-| Start Command   | `npm start`                                   |
-| Instance Type   | Free                                          |
+```txt
+Root Directory   project folder (if the repo has many projects)
+Runtime          Node
+Build Command    npm install
+Start Command    npm start
+Instance Type    Free
+```
 </Step>
 <Step>
 Add **Environment Variables**, using the same keys as `.env` (`MONGO_URI`, `JWT_SECRET_KEY`, `CLOUDINARY_*`). You don't need to add `PORT`.
@@ -79,8 +79,6 @@ Click **Create Web Service**, watch the logs, then test the `https://<app>.onren
 | WebSockets (Socket.IO) | ✅ Supported                | ❌ Not suited (serverless)              |
 | Free tier catch    | Sleeps when idle                | Function time limits, read-only disk    |
 
-## Quick recap
+## One line to remember
 
-- `start` script runs `node server.js`, and the port comes from `process.env.PORT`.
-- New Web Service → build `npm install` → start `npm start` → add env vars.
-- Allow Atlas network access. Pushing to GitHub redeploys automatically.
+Render runs `npm start` like you do locally; read `PORT` from the environment and put secrets in the dashboard.

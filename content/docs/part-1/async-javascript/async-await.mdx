@@ -5,16 +5,44 @@ description: Writing promise-based code that reads like synchronous code, with t
 
 > **Source:** `1. node-tutorial/9. async-await`
 
-`async`/`await` is syntax built on top of promises. It lets async code read top to bottom like normal code.
+## The core idea
 
-| Keyword          | Meaning                                                     |
-| ---------------- | ----------------------------------------------------------- |
-| `async function` | Always returns a Promise                                    |
-| `await promise`  | Pauses **this function** until the promise settles (only inside `async`) |
-
-## Basic usage
+You write this:
 
 ```js
+async function delayedGreet(name) {
+  await delayFn(2000);
+  console.log(name);
+}
+```
+
+It behaves like this:
+
+```js
+// simplified: the same function written with .then
+function delayedGreet(name) {
+  return delayFn(2000).then(() => {
+    console.log(name);
+  });
+}
+```
+
+`await` is `.then` written as straight lines. Everything after the `await` becomes the code that runs when the promise resolves.
+
+### What that explains
+
+1. **Why an `async` function always returns a promise.** The `.then` version returns one, so the `async` version does too, even when you `return` a plain value:
+   ```js
+   async function division(num1, num2) { return num1 / num2; }
+   console.log(division(10, 2)); // Promise { 5 }
+   ```
+2. **Why `await` only pauses its own function.** The rest of the function is just a handler waiting on the promise. The code that called the function keeps running.
+3. **Why `try/catch` works.** A rejected promise makes `await` throw at that line, so a normal `catch` handles what `.catch()` used to.
+4. **Why `await` needs `async`.** It only makes sense inside a function that already returns a promise. (Top-level `await` works in ES modules, but not in `require`-style files like these.)
+
+## Your example
+
+```js title="index.js"
 function delayFn(time) {
   return new Promise((resolve) => setTimeout(resolve, time));
 }
@@ -24,12 +52,8 @@ async function delayedGreet(name) {
   console.log(name);
 }
 
-delayedGreet("Sangam"); // prints "Sangam" after 2s
-```
+delayedGreet("Sangam");
 
-## Error handling with try / catch
-
-```js
 async function division(num1, num2) {
   try {
     if (num2 === 0) throw new Error("Can not divide by 0");
@@ -41,19 +65,25 @@ async function division(num1, num2) {
 }
 
 async function mainFn() {
-  console.log(await division(10, 2)); // 5
-  console.log(await division(10, 0)); // logs error, then null
+  console.log(await division(10, 2));
+  console.log(await division(10, 0));
 }
 
 mainFn();
 ```
 
-<Callout>
-  `await` only pauses the current `async` function. The rest of the program (other requests,
-  timers) keeps running. That's why this pattern is used everywhere in Express controllers.
-</Callout>
+```txt title="node index.js (shortened)"
+5
+error Error: Can not divide by 0
+    at division (.../index.js:14:27)
+null
+Sangam
+```
 
-## Callbacks → Promises → Async/Await
+- `delayedGreet` is called first, but `Sangam` prints last. It's waiting 2 seconds, and `mainFn` runs in the meantime (point 2).
+- `division` has no `await` inside, so it doesn't need to be `async`. Marking it `async` only makes it return a promise, which is why `mainFn` has to `await` it to get `5` instead of `Promise { 5 }`.
+
+## The same task, three ways
 
 <Tabs items={["Callback", "Promise", "Async/Await"]}>
 <Tab value="Callback">
@@ -89,8 +119,6 @@ try {
 </Tab>
 </Tabs>
 
-## Quick recap
+## One line to remember
 
-- Mark the function `async`, then `await` promises inside it.
-- Wrap awaits in `try/catch` to handle errors.
-- An `async` function always returns a promise.
+`await` turns "the rest of this function" into a `.then` handler; an `async` function always returns a promise.

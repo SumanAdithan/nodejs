@@ -5,40 +5,66 @@ description: Setting up TypeScript for Node, plus basic types, enums, tuples, in
 
 > **Source:** `11. nodejs-with-typescript` (`src/basics.ts`, `tsconfig.json`, `package.json`)
 
-**TypeScript** is JavaScript with **static types**. It's compiled (`tsc`) to plain JavaScript and catches type errors **before** the code runs.
+## The core idea
+
+You write this:
+
+```ts title="src/basics.ts"
+let isDone: boolean = false;
+
+function multiply(a: number, b: number): number {
+  return a * b;
+}
+```
+
+`tsc` turns it into this:
+
+```js title="dist/basics.js"
+let isDone = false;
+
+function multiply(a, b) {
+    return a * b;
+}
+```
+
+TypeScript is JavaScript with type notes. `tsc` checks the notes, then deletes them. Node only ever runs the plain JavaScript.
+
+### What that explains
+
+1. **Why type errors appear before you run anything.** `tsc` reads the notes and stops on a mismatch:
+   ```txt title="(shortened)"
+   multiply("2", 3);
+   error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.
+   ```
+2. **Why types can't protect you at runtime.** They're gone after compiling. Data from a request body or a database is whatever it is, no matter what you annotated.
+3. **Why there's a build step.** Node runs `.js`, so `npm run build` (`tsc`) writes `dist/`, and `npm start` runs `dist/app.js`.
+4. **Why `enum` is the exception.** It's one of the few TypeScript features that produces real code. `enum Color` compiles to a JavaScript object, so it exists at runtime.
 
 ## Setup
 
 ```bash
 npm init -y
 npm i -D typescript ts-node @types/node
-npx tsc --init   # generates tsconfig.json
+npx tsc --init   # creates tsconfig.json
 ```
 
-```json title="tsconfig.json (options used)"
+```jsonc title="tsconfig.json (the options this project uses)"
 {
   "compilerOptions": {
     "target": "es2016",
     "lib": ["es6"],
-    "module": "commonjs",
-    "rootDir": "./src",
-    "outDir": "./dist",
-    "esModuleInterop": true,
+    "module": "commonjs",          // output uses require(), like the rest of the course
+    "rootDir": "./src",            // .ts files live here...
+    "outDir": "./dist",            // ...and compiled .js goes here
+    "esModuleInterop": true,       // allows: import express from "express"
     "forceConsistentCasingInFileNames": true,
-    "strict": true,
+    "strict": true,                // all strict checks on
     "skipLibCheck": true
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules"]
 }
 ```
-
-| Option            | Meaning                                          |
-| ----------------- | ------------------------------------------------ |
-| `rootDir` / `outDir` | `.ts` sources in `src/` → compiled `.js` in `dist/` |
-| `module: commonjs`| Output uses `require` (Node default)             |
-| `esModuleInterop` | Allows `import express from "express"` for CommonJS packages |
-| `strict`          | Enables all strict type checks                   |
 
 ```json title="package.json (scripts)"
 "scripts": {
@@ -48,11 +74,11 @@ npx tsc --init   # generates tsconfig.json
 }
 ```
 
-<Callout>`nodemon` runs `.ts` files through `ts-node` automatically when it's installed.</Callout>
+`nodemon` runs `.ts` files through `ts-node` when it's installed, so in development you skip the build.
 
-## Basic types
+## The types in `basics.ts`
 
-```ts title="src/basics.ts"
+```ts
 let isDone: boolean = false;
 let num: number = 100;
 let str: string = "Sangam";
@@ -60,36 +86,36 @@ let str: string = "Sangam";
 let list: number[] = [1, 2, 3];
 let products: Array<string> = ["product 1", "product 2", "product 3"];
 
-let randomVal: any = 4; // any = opt out of type checking (avoid)
+let randomVal: any = 4; // any = switch checking off for this variable
 randomVal = "sangam";
 randomVal = true;
+randomVal = [];
 
 let xyz: undefined = undefined;
 let yz: null = null;
-```
 
-## Enum & tuple
-
-```ts
 enum Color {
   Red,   // 0
   Green, // 1
   Blue,  // 2
 }
+
 let d: Color = Color.Green;
 
-// tuple: fixed length, fixed type per position
+//tuple: fixed length, a type per position
 let abc: [string, number] = ["hi", 400];
 ```
 
 ## Interfaces & type aliases
 
+Both describe an object's shape:
+
 ```ts
 interface User {
   name: string;
   id: number;
-  email?: string;           // optional
-  readonly createdAt: Date; // can't be reassigned
+  email?: string; //optional
+  readonly createdAt: Date;
 }
 
 const user: User = {
@@ -104,16 +130,22 @@ type Product = {
   price: number;
 };
 
-const product1: Product = { title: "Product 1", price: 200 };
+const product1: Product = {
+  title: "Product 1",
+  price: 200,
+};
 ```
 
-| | `interface` | `type` |
-|-|-|-|
-| Object shapes | ✅ | ✅ |
-| Can be extended | `extends` | `&` intersections |
-| Unions / primitives | ❌ | ✅ (e.g. a union of `string` or `number`) |
+`readonly` is checked by `tsc` too:
 
-## Typed functions
+```txt title="(shortened)"
+user.createdAt = new Date();
+error TS2540: Cannot assign to 'createdAt' because it is a read-only property.
+```
+
+Use either one for objects. A `type` can also name a union, like `string | number`; an `interface` can't.
+
+## Functions
 
 ```ts
 function multiply(a: number, b: number): number {
@@ -124,23 +156,20 @@ const add = (num1: number, num2: number): number => {
   return num1 + num2;
 };
 
-// optional parameter with ?
 function greet(name: string, greeting?: string): string {
   return `${name} ${greeting}`;
 }
 
-console.log(greet("sangam", "hello"));
+console.log(greet("sangam", "hello")); // sangam hello
 ```
 
-<Callout type="warn">
-  Use lowercase `boolean` / `string`, not `Boolean` / `String`. The capitalized versions are
-  wrapper object types. (The course's `basics.ts` uses `Boolean` and `String` in a couple of
-  places.)
+`greeting?` makes the argument optional, but `tsc` doesn't fill it in. Call `greet("sangam")` and you get `"sangam undefined"`. That's point 2: types describe values, they don't create them.
+
+<Callout title="Fixed in the course code">
+  `basics.ts` used `Boolean` and `String` in two places. The capitalized names are the wrapper
+  object types; plain values use lowercase `boolean` and `string`.
 </Callout>
 
-## Quick recap
+## One line to remember
 
-- `tsc` compiles `src/*.ts` → `dist/*.js`. Use `ts-node`/`nodemon` in dev.
-- Primitives, `T[]` / `Array<T>`, `any`, `enum`, tuples.
-- `interface` / `type` for object shapes. Use `?` for optional and `readonly` for read-only.
-- Annotate parameters and return types: `(a: number): number`.
+TypeScript checks your types, then erases them; Node runs the plain JavaScript that's left.

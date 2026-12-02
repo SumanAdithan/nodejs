@@ -5,14 +5,9 @@ description: Building event-driven code with Node's events module, including cus
 
 > **Source:** `1. node-tutorial/10. event-emitter`
 
-Node is **event-driven**. Much of its core (HTTP servers, streams, sockets) is built on `EventEmitter` from the built-in `events` module.
+## The core idea
 
-| Method                    | Meaning                                    |
-| ------------------------- | ------------------------------------------ |
-| `emitter.on(name, fn)`    | Register a listener for an event           |
-| `emitter.emit(name, ...args)` | Fire the event, passing args to listeners |
-
-## Basic emitter
+You write this:
 
 ```js title="index.js"
 const EventEmitter = require("events");
@@ -24,12 +19,47 @@ myFirstEmitter.on("greet", (name) => {
   console.log(`Hello ${name}`);
 });
 
-myFirstEmitter.emit("greet", "Sangam Mukherjee"); // Hello Sangam Mukherjee
+myFirstEmitter.emit("greet", "Sangam Mukherjee");
 ```
 
-<Callout>Register listeners **before** emitting. Events emitted with no listener are just lost.</Callout>
+```txt title="node index.js"
+Hello Sangam Mukherjee
+```
 
-## Custom emitter (extending the class)
+Underneath, it works like this:
+
+```js
+// simplified: not Node's real source
+class EventEmitter {
+  listeners = {}; // { greet: [fn, fn, ...] }
+
+  on(name, fn) {
+    (this.listeners[name] ??= []).push(fn);
+  }
+
+  emit(name, ...args) {
+    (this.listeners[name] ?? []).forEach((fn) => fn(...args));
+  }
+}
+```
+
+An emitter is a map from event name to a list of functions. `on` adds to the list; `emit` calls everything in it.
+
+### What that explains
+
+1. **Why you register before emitting.** `emit` only calls what's in the list right now. Emit with no listeners and nothing happens. The real `emit` returns `false` in that case.
+2. **Why `emit` is synchronous.** It's a loop. Every listener runs before `emit` returns, so the next line comes after them:
+   ```js
+   console.log("before emit");
+   myFirstEmitter.emit("greet", "Sangam"); // listener logs here
+   console.log("after emit");
+   ```
+3. **Why one event can have many listeners.** It's an array. They run in the order they were added.
+4. **Why extra `emit` arguments reach the listener.** `emit(name, ...args)` passes them straight to `fn(...args)`.
+
+## Your own emitter class
+
+Extend `EventEmitter` and your class gets `on` and `emit`. Its methods can call `this.emit`:
 
 ```js title="custom-listener.js"
 const EventEmitter = require("events");
@@ -51,11 +81,15 @@ myCustomEmitter.on("greeting", (input) => {
   console.log(`Greeting event`, input);
 });
 
-myCustomEmitter.greet("Sangam Mukherjee"); // Greeting event Hello, Sangam Mukherjee
+myCustomEmitter.greet("Sangam Mukherjee");
 ```
 
-## Quick recap
+```txt title="node custom-listener.js"
+Greeting event Hello, Sangam Mukherjee
+```
 
-- `const EventEmitter = require("events")`
-- Listen with `.on()` and fire with `.emit()`.
-- Extend `EventEmitter` to make classes that emit their own events. Socket.IO uses the same `on`/`emit` style.
+Node's HTTP servers, streams and Socket.IO all use the same `on` / `emit` pattern, so learning it once pays off across all of them.
+
+## One line to remember
+
+`on` adds a function to a named list; `emit` calls that list right now, in order.

@@ -5,7 +5,37 @@ description: Replacing in-memory data with MongoDB by calling Mongoose models fr
 
 > **Source:** `10. nodejs-graphql/2. mongoose-integration`
 
-Same schema as [GraphQL Basics](/docs/part-1/graphql/graphql-basics). Only the **resolvers** change: they now call a Mongoose model instead of an array.
+## The core idea
+
+The schema from [GraphQL Basics](/docs/part-1/graphql/graphql-basics) stays exactly the same. Only the resolver bodies change.
+
+You had this:
+
+```js
+products: () => products,
+product: (_, { id }) => products.find((item) => item.id === id),
+```
+
+You write this:
+
+```js
+products: async () => await Product.find({}),
+product: async (_, { id }) => await Product.findById(id),
+```
+
+Clients send the same queries and get the same shapes back. The schema is a contract, and resolvers can get the data from anywhere.
+
+### What that explains
+
+1. **Why resolvers can be `async`.** If a resolver returns a promise, GraphQL waits for it before answering.
+2. **Why `id: ID!` still works.** Mongoose documents have a virtual `id`: `_id` as a string. A new product's id looks like `"6b0f786d0cc05b6cb4338abf"` instead of `"1"`.
+3. **Why `deleteProduct` returns `!!deletedProduct`.** `findByIdAndDelete` returns the deleted document or `null`. The schema promises a `Boolean`, and `!!` turns "a document" into `true` and `null` into `false`.
+4. **Why schema checks still run first.** Leave out a required argument and GraphQL rejects the query before your resolver (or MongoDB) is ever called:
+   ```txt title="(shortened)"
+   Field "createProduct" argument "inStock" of type "Boolean!" is required, but it was not provided.
+   ```
+
+## Setup
 
 ```bash
 npm i @apollo/server graphql graphql-tag mongoose dotenv
@@ -19,8 +49,6 @@ MONGO_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/
 ## Model & DB connection
 
 ```js title="src/models/Product.js"
-const mongoose = require("mongoose");
-
 const ProductSchema = new mongoose.Schema({
   title: { type: String, required: true },
   category: { type: String, required: true },
@@ -32,8 +60,6 @@ module.exports = mongoose.model("product", ProductSchema);
 ```
 
 ```js title="src/database/db.js"
-const mongoose = require("mongoose");
-
 const connectDB = async () => {
   try {
     await mongoose.connect(process.env.MONGO_URI);
@@ -43,11 +69,9 @@ const connectDB = async () => {
     process.exit(1);
   }
 };
-
-module.exports = connectDB;
 ```
 
-## Async resolvers
+## Resolvers
 
 ```js title="src/graphql/resolvers.js"
 const Product = require("../models/Product");
@@ -61,6 +85,7 @@ const resolvers = {
   Mutation: {
     createProduct: async (_, args) => {
       const newlyCreatedProduct = new Product(args);
+
       return await newlyCreatedProduct.save();
     },
 
@@ -70,7 +95,8 @@ const resolvers = {
 
     deleteProduct: async (_, { id }) => {
       const deletedProduct = await Product.findByIdAndDelete(id);
-      return !!deletedProduct; // convert to Boolean
+
+      return !!deletedProduct;
     },
   },
 };
@@ -78,12 +104,9 @@ const resolvers = {
 module.exports = resolvers;
 ```
 
-<Callout>
-  The schema's `id: ID!` works with Mongoose because documents have a virtual `id` getter, which
-  is `_id` as a string.
-</Callout>
+`new Product(args)` works directly because the GraphQL arguments have the same names as the schema fields.
 
-## Server (connect first)
+## Server: connect first, then serve
 
 ```js title="src/server.js"
 require("dotenv").config();
@@ -95,7 +118,10 @@ const resolvers = require("./graphql/resolvers");
 
 async function startServer() {
   await connectDB();
-  const server = new ApolloServer({ typeDefs, resolvers });
+  const server = new ApolloServer({
+    typeDefs,
+    resolvers,
+  });
 
   const { url } = await startStandaloneServer(server, {
     listen: { port: process.env.PORT },
@@ -107,8 +133,25 @@ async function startServer() {
 startServer();
 ```
 
-## Quick recap
+## A session
 
-- Keep the same typeDefs. Resolvers become `async` and call Mongoose.
-- `findByIdAndUpdate(id, fields, { new: true })` returns the updated doc.
-- `!!doc` turns "found or not" into the schema's `Boolean`.
+```txt title="(shortened)"
+mutation { createProduct(title: "Laptop", category: "Electronics", price: 990.95, inStock: true) { id title } }
+→ {"data":{"createProduct":{"id":"6b0f786d0cc05b6cb4338abf","title":"Laptop"}}}
+
+mutation { updateProduct(id: "6b0f786d...", price: 899.99) { title price } }
+→ {"data":{"updateProduct":{"title":"Laptop","price":899.99}}}
+
+mutation { deleteProduct(id: "6b0f786d...") }   → {"data":{"deleteProduct":true}}
+mutation { deleteProduct(id: "6b0f786d...") }   → {"data":{"deleteProduct":false}}
+```
+
+<Callout>
+  This session ran your real server and resolvers, but with the Mongoose model backed by an
+  in-memory array instead of a database. The responses have the same shape against a real
+  cluster; ids and data will differ.
+</Callout>
+
+## One line to remember
+
+Keep the schema, swap the resolver bodies: GraphQL doesn't care where the data comes from.

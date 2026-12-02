@@ -5,13 +5,43 @@ description: Functions that run between the request and the route handler, inclu
 
 > **Source:** `2. express-tutorial` (`middleware.js`, `custom-middleware.js`)
 
-## What is middleware?
+## The core idea
 
-A **middleware** is a function `(req, res, next)` that runs **before** the route handler. It can:
+You write this:
 
-- read or modify `req` / `res`
-- end the request early (e.g. `res.status(401).json(...)`)
-- call `next()` to pass control to the next middleware or route
+```js title="middleware.js"
+const express = require("express");
+const app = express();
+
+//define middleware function
+const myFirstMiddleware = (req, res, next) => {
+  console.log("this first middleware will run on every request");
+  next();
+};
+
+app.use(myFirstMiddleware);
+
+app.get("/", (req, res) => res.send("Home page"));
+app.get("/about", (req, res) => res.send("About page"));
+```
+
+Express does roughly this for each request:
+
+```js
+// simplified: not Express's real source
+const stack = [myFirstMiddleware, homeRoute, aboutRoute]; // in registration order
+
+function handle(req, res) {
+  let i = 0;
+  function next() {
+    const fn = stack[i++];        // skip the ones that don't match the URL
+    if (fn) fn(req, res, next);
+  }
+  next();
+}
+```
+
+Middleware and routes sit in one list. `next` is just "call the next function in the list".
 
 ```mermaid
 flowchart LR
@@ -23,33 +53,15 @@ flowchart LR
     M2 -. "sends response early" .-> RES
 ```
 
-<Callout type="warn">
-  If a middleware neither sends a response nor calls `next()`, the request **hangs**.
-</Callout>
+### What that explains
 
-## Global middleware
+1. **Why `app.use` runs on every request.** A function added with `app.use(fn)` has no path, so it matches every URL.
+2. **Why you must call `next()` or send a response.** If you do neither, nothing calls the next function, and the request hangs.
+3. **Why order matters.** The list is walked in the order you registered things. Middleware added after a route never runs for requests that route answers.
+4. **Why middleware can stop a request.** Send a response (e.g. `res.status(401).json(...)`) and don't call `next()`, and the route is never reached. That's how [auth](/docs/part-1/auth-and-file-upload/authentication) works.
+5. **Why it can add things to `req`.** Every function gets the same `req` object, so what one sets, the next can read. `express.json()` sets `req.body`; the auth middleware sets `req.userInfo`.
 
-`app.use(fn)` runs `fn` on **every** request.
-
-```js title="middleware.js"
-const express = require("express");
-const app = express();
-
-// define middleware function
-const myFirstMiddleware = (req, res, next) => {
-  console.log("this first middleware will run on every request");
-  next();
-};
-
-app.use(myFirstMiddleware);
-
-app.get("/", (req, res) => res.send("Home page"));
-app.get("/about", (req, res) => res.send("About page"));
-
-app.listen(3000, () => console.log("Server is now running on port 3000"));
-```
-
-## Custom middleware: request logger
+## A useful one: request logger
 
 ```js title="custom-middleware.js"
 const requestTimestampLogger = (req, res, next) => {
@@ -61,18 +73,20 @@ const requestTimestampLogger = (req, res, next) => {
 app.use(requestTimestampLogger);
 ```
 
-## Kinds of middleware used in this course
+```txt title="server log for GET / then GET /about"
+2026-12-02T01:37:35.282Z from GET to /
+2026-12-02T01:37:35.291Z from GET to /about
+```
 
-| Kind             | Example                                      | Where             |
-| ---------------- | -------------------------------------------- | ----------------- |
-| Built-in         | `express.json()`: parses JSON into `req.body` | REST API, all APIs |
-| Built-in         | `express.static("public")`: serves static files | Socket.IO chat |
-| Custom global    | Logger above                                 | `app.use(fn)`     |
-| Route-level      | `router.get("/x", authMiddleware, handler)`  | [Auth](/docs/part-1/auth-and-file-upload/authentication) |
-| Error-handling   | `(err, req, res, next) => {}`                | [Express basics](/docs/part-1/express/express-basics) |
+## Where you'll see it in this course
 
-## Quick recap
+```js
+app.use(express.json());                            // built-in: parses JSON into req.body
+app.use(express.static("public"));                  // built-in: serves files (Socket.IO chat)
+router.get("/welcome", authMiddleware, handler);    // route-level: only this route
+app.use((err, req, res, next) => { /* ... */ });    // 4 params: error handler
+```
 
-- Signature: `(req, res, next)`. Always call `next()` or send a response.
-- `app.use(fn)` = every request. Passing it as a route argument = that route only.
-- Middleware runs in the order it's registered.
+## One line to remember
+
+Middleware is a function in Express's list; `next()` hands the request to the next function.

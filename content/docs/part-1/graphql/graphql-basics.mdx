@@ -5,17 +5,49 @@ description: Schemas, types, queries, mutations and resolvers with Apollo Server
 
 > **Source:** `10. nodejs-graphql/1. basics`
 
-## GraphQL vs REST
+## The core idea
 
-| REST                                      | GraphQL                                     |
-| ----------------------------------------- | ------------------------------------------- |
-| Many endpoints (`/products`, `/products/:id`) | **One** endpoint (`/graphql`)           |
-| Server decides the response shape         | **Client** asks for exactly the fields it needs |
-| GET / POST / PUT / DELETE                 | **Query** (read) and **Mutation** (write)   |
+You send this:
 
-```bash
-npm i @apollo/server graphql graphql-tag
-npm i -D nodemon
+```graphql
+{
+  product(id: "1") {
+    title
+    price
+  }
+}
+```
+
+You get back exactly this:
+
+```json
+{ "data": { "product": { "title": "Laptop", "price": 990.95 } } }
+```
+
+The shape of the query is the shape of the response. The client lists the fields it wants, and gets those fields, nothing more.
+
+### What that explains
+
+1. **Why there's one endpoint.** A REST API needs a URL per shape (`/products`, `/products/:id`). In GraphQL the query itself says what to fetch, so everything goes to one URL with `POST`.
+2. **Why there's a schema.** The server must say which fields exist. Ask for one that doesn't, and the query is rejected before any code runs:
+   ```txt title="(shortened)"
+   { products { name } }
+   → 400 Cannot query field "name" on type "Product".
+   ```
+3. **Why reads and writes are split.** `Query` fields only read. `Mutation` fields change data. It's the same idea as `GET` vs `POST`/`PUT`/`DELETE`.
+4. **Why a missing product isn't an error.** `product(id: ID!): Product` has no `!` on the result, so it's allowed to be `null`:
+   ```txt
+   { product(id: "99") { title } }  →  {"data":{"product":null}}
+   ```
+
+## How a query gets its data (simplified)
+
+Each field in `Query` and `Mutation` maps to a function in the resolvers. GraphQL calls it, then keeps only the fields you asked for:
+
+```js
+// simplified: not Apollo's real source
+const result = resolvers.Query.product(null, { id: "1" }); // your function: the full product
+pick(result, ["title", "price"]);                          // only what the query listed
 ```
 
 ## Structure
@@ -33,15 +65,14 @@ npm i -D nodemon
   </Folder>
 </Files>
 
-| File           | Role                                                      |
-| -------------- | --------------------------------------------------------- |
-| `schema.js`    | **typeDefs**: the shape of the data and the available operations |
-| `resolvers.js` | Functions that actually fetch or modify data for each operation |
-| `server.js`    | Creates and starts the Apollo server                      |
+```bash
+npm i @apollo/server graphql graphql-tag
+npm i -D nodemon
+```
 
-## 1. Schema (typeDefs)
+## 1. Schema: what exists
 
-**Scalar types:** `String`, `Int`, `Float`, `Boolean`, `ID` (unique identifier). A trailing `!` means **required / non-null**, and `[Type]` means a list.
+Types: `String`, `Int`, `Float`, `Boolean`, `ID`. A trailing `!` means "never null", and `[Product!]!` means a non-null list of non-null products.
 
 ```js title="src/graphql/schema.js"
 const { gql } = require("graphql-tag");
@@ -61,7 +92,12 @@ const typeDefs = gql`
   }
 
   type Mutation {
-    createProduct(title: String!, category: String!, price: Float!, inStock: Boolean!): Product
+    createProduct(
+      title: String!
+      category: String!
+      price: Float!
+      inStock: Boolean!
+    ): Product
     deleteProduct(id: ID!): Boolean
     updateProduct(
       id: ID!
@@ -76,21 +112,9 @@ const typeDefs = gql`
 module.exports = typeDefs;
 ```
 
-## 2. Data
+## 2. Resolvers: how to get it
 
-```js title="src/data/products.js"
-const products = [
-  { id: "1", title: "Laptop", category: "Electronics", price: 990.95, inStock: true },
-  { id: "2", title: "Coffee", category: "Food", price: 50.95, inStock: true },
-  { id: "3", title: "Shoes", category: "Sports", price: 1990.95, inStock: false },
-];
-
-module.exports = products;
-```
-
-## 3. Resolvers
-
-Resolver signature: `(parent, args, context, info)`. Here we only need `args`, so the first parameter is `_`.
+Every resolver is called as `(parent, args, context, info)`. These only need `args`, so the first parameter is `_`. Each name must match a field in `Query` or `Mutation`.
 
 ```js title="src/graphql/resolvers.js"
 const products = require("../data/products");
@@ -104,12 +128,14 @@ const resolvers = {
   Mutation: {
     createProduct: (_, { title, category, price, inStock }) => {
       const newlyCreatedProduct = {
-        id: String(products.length + 1),
+        //highest existing id + 1 (products.length + 1 repeats an id after a delete)
+        id: String(Math.max(0, ...products.map((p) => Number(p.id))) + 1),
         title,
         category,
         price,
         inStock,
       };
+
       products.push(newlyCreatedProduct);
       return newlyCreatedProduct;
     },
@@ -117,7 +143,9 @@ const resolvers = {
     deleteProduct: (_, { id }) => {
       const index = products.findIndex((product) => product.id === id);
       if (index === -1) return false;
+
       products.splice(index, 1);
+
       return true;
     },
 
@@ -125,8 +153,13 @@ const resolvers = {
       const index = products.findIndex((product) => product.id === id);
       if (index === -1) return null;
 
-      const updatedProduct = { ...products[index], ...updates };
+      const updatedProduct = {
+        ...products[index],
+        ...updates,
+      };
+
       products[index] = updatedProduct;
+
       return updatedProduct;
     },
   },
@@ -135,9 +168,25 @@ const resolvers = {
 module.exports = resolvers;
 ```
 
-<Callout>Resolver names must match the field names in `type Query` / `type Mutation` exactly.</Callout>
+`{ id, ...updates }` collects only the arguments that were actually sent, so `updateProduct(id: "1", price: 899.99)` changes the price and nothing else.
 
-## 4. Server
+<Callout title="Fixed in the course code">
+  The original used `id: String(products.length + 1)`. After deleting product `"2"`, the array has
+  2 items, so the next product also got id `"3"`, and two products shared it. The id is now the
+  highest existing id + 1.
+</Callout>
+
+## 3. Data & server
+
+```js title="src/data/products.js"
+const products = [
+  { id: "1", title: "Laptop", category: "Electronics", price: 990.95, inStock: true },
+  { id: "2", title: "Coffee", category: "Food", price: 50.95, inStock: true },
+  { id: "3", title: "Shoes", category: "Sports", price: 1990.95, inStock: false },
+];
+
+module.exports = products;
+```
 
 ```js title="src/server.js"
 const { ApolloServer } = require("@apollo/server");
@@ -146,7 +195,10 @@ const typeDefs = require("./graphql/schema");
 const resolvers = require("./graphql/resolvers");
 
 async function startServer() {
-  const server = new ApolloServer({ typeDefs, resolvers });
+  const server = new ApolloServer({
+    typeDefs,
+    resolvers,
+  });
 
   const { url } = await startStandaloneServer(server, {
     listen: { port: 4000 },
@@ -158,59 +210,29 @@ async function startServer() {
 startServer();
 ```
 
-Open `http://localhost:4000` to use **Apollo Sandbox** and run operations.
+Open `http://localhost:4000` to get Apollo Sandbox, a page for writing and running queries.
 
-## Example operations
+## A real session
 
-<Tabs items={["Queries", "Mutations"]}>
-<Tab value="Queries">
+```txt
+{ products { title } }
+→ {"data":{"products":[{"title":"Laptop"},{"title":"Coffee"},{"title":"Shoes"}]}}
 
-```graphql
-query GetAllProducts {
-  products {
-    id
-    title
-    price
-  }
-}
+mutation { updateProduct(id: "1", price: 899.99) { id title price } }
+→ {"data":{"updateProduct":{"id":"1","title":"Laptop","price":899.99}}}
 
-query GetProduct {
-  product(id: "1") {
-    title
-    category
-    inStock
-  }
-}
+mutation { deleteProduct(id: "2") }
+→ {"data":{"deleteProduct":true}}
+
+mutation { createProduct(title: "Phone", category: "Electronics", price: 499.99, inStock: true) { id title } }
+→ {"data":{"createProduct":{"id":"4","title":"Phone"}}}
+
+{ products { id title } }
+→ {"data":{"products":[{"id":"1","title":"Laptop"},{"id":"3","title":"Shoes"},{"id":"4","title":"Phone"}]}}
 ```
 
-</Tab>
-<Tab value="Mutations">
+The data lives in an array, so a restart brings back the original three products. Next: [store it in MongoDB](/docs/part-1/graphql/graphql-with-mongoose).
 
-```graphql
-mutation Create {
-  createProduct(title: "Phone", category: "Electronics", price: 499.99, inStock: true) {
-    id
-    title
-  }
-}
+## One line to remember
 
-mutation Update {
-  updateProduct(id: "1", price: 899.99) {
-    id
-    price
-  }
-}
-
-mutation Delete {
-  deleteProduct(id: "2")
-}
-```
-
-</Tab>
-</Tabs>
-
-## Quick recap
-
-- **typeDefs** describe types and operations. **resolvers** implement them.
-- `Query` = reads, `Mutation` = writes. `!` = non-null.
-- `new ApolloServer({ typeDefs, resolvers })` plus `startStandaloneServer`.
+The query's shape is the response's shape; the schema says what exists, and resolvers say how to get it.

@@ -5,15 +5,9 @@ description: Initializing a project, installing packages, package.json and npm s
 
 > **Source:** `1. node-tutorial/3. node-package-manager`
 
-## What is npm?
+npm comes with Node. It installs packages from the npm registry and runs your project's scripts.
 
-**npm** comes with Node.js. It's used to:
-
-- install third-party packages from the npm registry
-- manage project dependencies (`package.json`)
-- run project scripts (`npm start`, `npm run dev`)
-
-## Common commands
+## Commands
 
 ```bash
 npm init -y              # create package.json with defaults
@@ -27,36 +21,29 @@ npm run dev              # run any other script by name
 
 ## package.json
 
-```json title="package.json"
+```jsonc title="package.json"
 {
   "name": "3.-node-package-manager",
   "version": "1.0.0",
-  "main": "index.js",
-  "scripts": {
+  "main": "index.js",              // entry file
+  "scripts": {                     // shortcuts for npm start / npm run <name>
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node index.js"
   },
   "license": "ISC",
-  "dependencies": {
-    "lodash": "^4.17.21"
+  "dependencies": {                // needed at runtime
+    "lodash": "^4.17.21"           // ^ = any 4.x.x at or above 4.17.21
   }
+  // "devDependencies": {}         // only for development, e.g. nodemon
 }
 ```
 
-| Field             | Purpose                                                       |
-| ----------------- | ------------------------------------------------------------- |
-| `main`            | Entry file of the project                                     |
-| `scripts`         | Command shortcuts run with `npm start` / `npm run <name>`     |
-| `dependencies`    | Packages needed at runtime                                    |
-| `devDependencies` | Packages needed only during development (e.g. `nodemon`)      |
+`npm install lodash` downloads the package into `node_modules/` and writes it into `dependencies`. `package-lock.json` records the exact versions installed.
 
-<Callout>
-  - `node_modules/` holds the installed packages. Don't commit it (add it to `.gitignore`).
-  - `package-lock.json` locks exact versions. Commit it.
-  - `^4.17.21` means "any compatible `4.x.x` version at or above 4.17.21".
-</Callout>
+- Commit `package.json` and `package-lock.json`.
+- Don't commit `node_modules/`. `npm install` rebuilds it from the two files above.
 
-## Using an installed package
+## Use a package
 
 ```js title="index.js"
 const lodash = require("lodash");
@@ -64,15 +51,16 @@ const lodash = require("lodash");
 const names = ["sangam", "john", "terry", "alex", "mia"];
 const capitalize = lodash.map(names, lodash.capitalize);
 
-console.log(capitalize); // [ 'Sangam', 'John', 'Terry', 'Alex', 'Mia' ]
+console.log(capitalize);
 ```
 
 ```bash
 npm start
+# [ 'Sangam', 'John', 'Terry', 'Alex', 'Mia' ]
 ```
 
-## Quick recap
+`require("lodash")` has no `./`, so Node looks in `node_modules/` instead of next to your file.
 
-- `npm init -y` → `npm i <pkg>` → `require("<pkg>")`.
-- Use `-D` for dev-only tools.
-- Define scripts in `package.json` and run them with `npm run <name>`.
+## One line to remember
+
+`npm i <pkg>` puts it in `node_modules` and `package.json`; `require("<pkg>")` reads it from there.
