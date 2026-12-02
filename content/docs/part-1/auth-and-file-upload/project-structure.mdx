@@ -5,9 +5,9 @@ description: Folder layout, packages, environment variables and the server entry
 
 > **Source:** `7. nodejs-auth`
 
-One project covers four course sections: **authentication**, **authorization**, **file upload** and **change password / delete image / sorting & pagination**. This page explains the shared setup.
+One project covers four topics: **authentication**, **authorization**, **file upload** and **change password / delete image / pagination**. This page is the shared setup.
 
-## Folder structure
+## Folders
 
 <Files>
   <Folder name="7. nodejs-auth" defaultOpen>
@@ -47,6 +47,8 @@ One project covers four course sections: **authentication**, **authorization**, 
   </Folder>
 </Files>
 
+Same layout as the [bookstore API](/docs/part-1/mongodb/bookstore-api), plus a `middleware/` folder. Most of this project is middleware.
+
 ## Packages
 
 ```bash
@@ -54,12 +56,12 @@ npm i express mongoose dotenv bcryptjs jsonwebtoken multer cloudinary
 npm i -D nodemon
 ```
 
-| Package        | Role                                   |
-| -------------- | -------------------------------------- |
-| `bcryptjs`     | Hash & compare passwords               |
-| `jsonwebtoken` | Sign & verify JWT access tokens        |
-| `multer`       | Parse `multipart/form-data` file uploads |
-| `cloudinary`   | Store images in the cloud              |
+```txt
+bcryptjs      hash and compare passwords
+jsonwebtoken  sign and verify login tokens (JWT)
+multer        read multipart/form-data uploads into req.file
+cloudinary    store images in the cloud and get a URL back
+```
 
 ## Environment variables
 
@@ -76,6 +78,8 @@ CLOUDINARY_API_SECRET=<api-secret>
 node_modules
 .env
 ```
+
+Every value in `.env` is a secret: whoever has `JWT_SECRET_KEY` can make tokens for any user.
 
 ## Database connection
 
@@ -95,7 +99,7 @@ const connectToDB = async () => {
 module.exports = connectToDB;
 ```
 
-## Server entry
+## server.js
 
 ```js title="server.js"
 require("dotenv").config();
@@ -111,7 +115,7 @@ connectToDB();
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Middlewares
+//Middlewares
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);
@@ -119,18 +123,36 @@ app.use("/api/home", homeRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/image", uploadImageRoutes);
 
-app.listen(PORT, () => console.log(`Server is now listening to PORT ${PORT}`));
+//upload errors (wrong file type, file too large) land here
+app.use((err, req, res, next) => {
+  res.status(400).json({
+    success: false,
+    message: err.message,
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`Server is now listening to PORT ${PORT}`);
+});
 ```
 
-## All endpoints
+The error handler at the end catches what Multer throws. Without it, a wrong file type got Express's default `500` HTML page, stack trace included. The controllers catch their own errors, so only upload errors reach this handler.
 
-| Method | Endpoint                     | Middleware                     | Purpose                  |
-| ------ | ---------------------------- | ------------------------------ | ------------------------ |
-| POST   | `/api/auth/register`         | —                              | Register a user          |
-| POST   | `/api/auth/login`            | —                              | Login → JWT              |
-| POST   | `/api/auth/change-password`  | auth                           | Change own password      |
-| GET    | `/api/home/welcome`          | auth                           | Any logged-in user       |
-| GET    | `/api/admin/welcome`         | auth → admin                   | Admins only              |
-| POST   | `/api/image/upload`          | auth → admin → multer          | Upload an image          |
-| GET    | `/api/image/get`             | auth                           | List images (sorted, paginated) |
-| DELETE | `/api/image/:id`             | auth → admin                   | Delete own image         |
+## Every endpoint, with its middleware chain
+
+```txt
+POST   /api/auth/register         register
+POST   /api/auth/login            login → JWT
+POST   /api/auth/change-password  auth → changePassword
+GET    /api/home/welcome          auth → handler
+GET    /api/admin/welcome         auth → admin → handler
+POST   /api/image/upload          auth → admin → multer → uploadImageController
+GET    /api/image/get             auth → fetchImagesController
+DELETE /api/image/:id             auth → admin → deleteImageController
+```
+
+Read each chain left to right: any step can stop the request before it reaches the end.
+
+## One line to remember
+
+Secrets go in `.env`; each endpoint is a chain of middleware, read left to right.
