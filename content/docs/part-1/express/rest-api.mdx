@@ -5,29 +5,30 @@ description: Building a CRUD REST API with Express, in-memory data, HTTP methods
 
 > **Source:** `4. rest-api-development/app.js`
 
-## REST in short
+## The core idea
 
-A **REST API** exposes **resources** (books, users, …) through URLs and uses **HTTP methods** for actions.
+You write this:
 
-| Action      | Method   | Route          | Success code |
-| ----------- | -------- | -------------- | ------------ |
-| Read all    | `GET`    | `/get`         | 200          |
-| Read one    | `GET`    | `/get/:id`     | 200 / 404    |
-| Create      | `POST`   | `/add`         | 200 (201 is more correct) |
-| Update      | `PUT`    | `/update/:id`  | 200 / 404    |
-| Delete      | `DELETE` | `/delete/:id`  | 200 / 404    |
+```txt
+GET    /get           → all books
+GET    /get/1         → book 1
+POST   /add           → create a book
+PUT    /update/1      → change book 1
+DELETE /delete/1      → remove book 1
+```
 
-### Status codes used in this course
+The URL names **which thing**; the HTTP method names **what to do** with it. The response's status code says **how it went**.
 
-| Code | Meaning                                      |
-| ---- | -------------------------------------------- |
-| 200  | OK                                           |
-| 201  | Created                                      |
-| 400  | Bad request (invalid input)                  |
-| 401  | Unauthorized (not logged in / no token)      |
-| 403  | Forbidden (logged in but not allowed)        |
-| 404  | Not found                                    |
-| 500  | Server error                                 |
+### What that explains
+
+1. **Why every route is `app.<method>(path)`.** The method is half of the meaning, so Express routes on both. `GET /get/1` and `DELETE /get/1` would be different routes.
+2. **Why `:id` is in the path.** It picks the one book the action applies to.
+3. **Why the body only shows up on `POST` and `PUT`.** Those carry new data, so they send JSON. The server needs `app.use(express.json())` to read it into `req.body`.
+4. **Why status codes matter.** The client checks the number before reading the body:
+   ```txt
+   200 OK · 201 Created · 400 Bad request · 401 Not logged in
+   403 Not allowed · 404 Not found · 500 Server error
+   ```
 
 ## Full CRUD (in-memory)
 
@@ -35,7 +36,7 @@ A **REST API** exposes **resources** (books, users, …) through URLs and uses *
 const express = require("express");
 const app = express();
 
-// Middleware: parse JSON request bodies into req.body
+//Middleware
 app.use(express.json());
 
 let books = [
@@ -43,17 +44,17 @@ let books = [
   { id: "2", title: "Book 2" },
 ];
 
-// intro route
+//intro route
 app.get("/", (req, res) => {
   res.json({ message: "Welcome to our bookstore api" });
 });
 
-// get all books
+//get all books
 app.get("/get", (req, res) => {
   res.json(books);
 });
 
-// get a single book
+//get a single book
 app.get("/get/:id", (req, res) => {
   const book = books.find((item) => item.id === req.params.id);
   if (book) {
@@ -65,7 +66,7 @@ app.get("/get/:id", (req, res) => {
   }
 });
 
-// add a new book
+//add a new book
 app.post("/add", (req, res) => {
   const newBook = {
     id: Math.floor(Math.random() * 1000).toString(),
@@ -79,7 +80,7 @@ app.post("/add", (req, res) => {
   });
 });
 
-// update a book
+//update a book
 app.put("/update/:id", (req, res) => {
   const findCurrentBook = books.find((bookItem) => bookItem.id === req.params.id);
   if (findCurrentBook) {
@@ -94,7 +95,6 @@ app.put("/update/:id", (req, res) => {
   }
 });
 
-// delete a book
 app.delete("/delete/:id", (req, res) => {
   const findIndexOfCurrentBook = books.findIndex((item) => item.id === req.params.id);
   if (findIndexOfCurrentBook !== -1) {
@@ -112,25 +112,25 @@ const PORT = 3000;
 app.listen(PORT, () => console.log(`Server is now running on port ${PORT}`));
 ```
 
-<Callout title="express.json()">
-  Without `app.use(express.json())`, `req.body` is `undefined` for JSON requests.
-</Callout>
+## A real session
 
-## Testing
-
-Use **Postman** (or Thunder Client / curl). Set the method and URL, and for `POST`/`PUT` send a raw **JSON** body:
-
-```json
-{ "title": "Updated title" }
+```txt title="(shortened)"
+GET    /get        → 200 [{"id":"1","title":"Book 1"},{"id":"2","title":"Book 2"}]
+GET    /get/99     → 404 {"message":"Book not found! Please try with a different Book ID"}
+POST   /add        → 200 {"data":{"id":"419","title":"Book 39"},"message":"New book is added successfully"}
+PUT    /update/1   {"title":"Updated title"}
+                   → 200 {"message":"Book with ID 1 updated successfully","data":{"id":"1","title":"Updated title"}}
+DELETE /delete/2   → 200 {"message":"Book deleted successfully","data":{"id":"2","title":"Book 2"}}
+GET    /get        → 200 [{"id":"1","title":"Updated title"},{"id":"419","title":"Book 39"}]
 ```
 
-<Callout type="warn">
-  Data is stored in memory, so it resets every time the server restarts. The next step is a real
-  database: [MongoDB & Mongoose](/docs/part-1/mongodb/mongoose-basics).
-</Callout>
+Notice two things in this run:
 
-## Quick recap
+- `POST /add` ignores the request body. It makes up a random id and title, so your numbers will differ. A real API would use `req.body.title` and return `201`.
+- `books` is a plain array in memory. Restart the server and every change is gone. That's why the next step is [MongoDB](/docs/part-1/mongodb/mongoose-basics).
 
-- Use HTTP methods for actions on resources.
-- `app.use(express.json())` is needed to read `req.body`.
-- Return the right status code: `res.status(404).json({...})`.
+Test it with Postman, Thunder Client or curl. For `POST` and `PUT`, send a raw **JSON** body.
+
+## One line to remember
+
+URL = which thing, method = what to do, status code = how it went.
