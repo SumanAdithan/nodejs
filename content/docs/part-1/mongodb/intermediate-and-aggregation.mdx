@@ -34,6 +34,17 @@ An aggregation pipeline is a list of stages. Each stage takes the documents from
 3. **Why `"$price"` has a `$`.** Inside a stage, `"$price"` means "this document's `price` value". Plain `"price"` would just be the text `price`.
 4. **Why the output looks different from your documents.** After `$group`, each result is a new document built from accumulators (`$avg`, `$sum`, `$max`, `$min`), not one of your products.
 
+## Under the hood
+
+1. **The pipeline runs on the MongoDB server.** `Product.aggregate([...])` builds an `Aggregate` object holding your stages; awaiting it sends the whole array to the server in one command. Only the final results come back over the network.
+   ```txt
+   Book.aggregate(...) is: Aggregate
+   pipeline(): [{"$match":{"year":{"$gte":2000}}},{"$group":{"_id":"$author","count":{"$sum":1}}}]
+   ```
+2. **Put `$match` first.** An early `$match` shrinks every later stage's input, and when it's the first stage it can use an index (just like `find`). A `$match` after `$group` filters groups, not documents.
+3. **No schema casting inside a pipeline.** Mongoose doesn't cast aggregation stages, so a string id in `$match` stays a string. Compare it with an `ObjectId` value: `new mongoose.Types.ObjectId(id)`.
+4. **`populate` is a second query, run by Mongoose.** MongoDB returns the book with only the author's id; Mongoose then queries the `authors` collection for that id and swaps the document in. It's two round trips, not a database join (the in-database equivalent is the `$lookup` stage).
+
 ## Project setup
 
 ```js title="server.js"
