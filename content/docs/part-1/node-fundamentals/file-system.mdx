@@ -174,7 +174,7 @@ If the reader is faster than the writer, the chunks would pile up in memory. So 
 const { Writable } = require("stream");
 
 const slow = new Writable({
-  highWaterMark: 16, // buffer limit in bytes (default: 16 KiB)
+  highWaterMark: 16, // buffer limit in bytes (tiny here, to show the effect)
   write(chunk, encoding, done) {
     setTimeout(done, 10); // pretend this is a slow disk
   },
@@ -186,6 +186,8 @@ slow.on("drain", () => console.log("'drain' fired: safe to write again"));
 ```
 
 `write()` returns `false` when the buffer goes past `highWaterMark`, and `'drain'` fires once it has emptied. That's **backpressure**. `pipe()` does this for you: it pauses the readable when `write()` says `false` and resumes it on `'drain'`. That's how [HTTP](/docs/part-1/node-fundamentals/http-module) bodies and [file uploads](/docs/part-1/auth-and-file-upload/file-upload) move lots of data with little memory.
+
+The default `highWaterMark` depends on the platform. Since Node 22, byte streams default to **64 KiB on Linux and macOS and 16 KiB on Windows**. `node -p "require('stream').getDefaultHighWaterMark(false)"` prints it for your machine: `16384` on the Windows machine these notes were checked on.
 
 ## One line to remember
 
