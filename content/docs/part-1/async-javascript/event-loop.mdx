@@ -157,9 +157,10 @@ promise (queued first)
 
 <Callout type="warn" title="Depends on the module type">
   That last order is for CommonJS (`.js` with `require`, like this course). The same two lines in
-  an ES module (`.mjs`) print the **promise first**. Node loads and runs ES modules through
-  promise-based code, so your module's top level is already running inside the promise queue's
-  turn, and that queue finishes before the nextTick queue gets checked again.
+  an ES module (`.mjs`) print the **promise first**. In an ES module, your top-level code itself
+  runs inside a promise job, so the promise queue is already being drained; your `.then` runs
+  before Node reaches the nextTick queue. That's the explanation for the order shown here, which
+  was checked in Node 24.
 </Callout>
 
 ## The whole picture in one run
@@ -205,7 +206,7 @@ Step by step:
 2. **`3`, `4`:** the main module is one big callback that just finished, so the microtasks drain: nextTick first, then the promise.
 3. **`5`:** the loop starts at **timers**. The main module took more than 1ms (it loaded `fs` and started a read), so the timer has expired and runs.
 4. **`6`:** **poll** has nothing finished yet, so the loop moves on to **check** and runs the immediate.
-5. **`7`:** `fs.readFile` is several thread-pool trips (open, stat, read, close), so it finishes a few loop iterations later. Its callback runs in **poll**.
+5. **`7`:** internally, `fs.readFile` is several separate thread-pool operations (open, stat, read, close), so it finishes a few loop iterations later. Its callback runs in **poll**.
 6. **`8`, `9`:** that callback just finished, so the microtasks drain again: nextTick, then promise.
 7. **`10`, `11`:** after poll comes **check**, so the immediate runs before the loop gets back round to timers.
 
