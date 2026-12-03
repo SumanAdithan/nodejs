@@ -57,6 +57,21 @@ An emitter is a map from event name to a list of functions. `on` adds to the lis
 3. **Why one event can have many listeners.** It's an array. They run in the order they were added.
 4. **Why extra `emit` arguments reach the listener.** `emit(name, ...args)` passes them straight to `fn(...args)`.
 
+## Under the hood
+
+1. **`emit` doesn't involve the event loop.** It loops over the listener array and calls each one synchronously. Nothing is queued.
+2. **`'error'` is special.** If you emit `'error'` and nobody listens for it, `emit` **throws** the error:
+   ```txt
+   emit threw: disk full                    ← no 'error' listener
+   with a listener, handled: disk full      ← after e.on("error", ...)
+   ```
+   That's why streams, servers and sockets should always get an `'error'` listener: otherwise one failure crashes the process.
+3. **More than 10 listeners for one event prints a warning.** It usually means listeners are being added in a loop and never removed:
+   ```txt title="(shortened)"
+   MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 greet listeners added to [EventEmitter]. MaxListeners is 10.
+   ```
+   If you really need more, raise it with `emitter.setMaxListeners(n)`.
+
 ## Your own emitter class
 
 Extend `EventEmitter` and your class gets `on` and `emit`. Its methods can call `this.emit`:
