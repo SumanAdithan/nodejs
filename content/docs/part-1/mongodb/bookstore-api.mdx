@@ -198,6 +198,18 @@ Each rule's second value is the error message you get back.
 
 Every controller has the same shape: `try` the DB call, return `404` if nothing was found, otherwise `200`/`201`, and `catch` → `500`.
 
+`addNewBook` and `updateBook` add one case to the `catch`: a Mongoose `ValidationError` means the client sent data that breaks the schema's rules, so they answer `400` with the messages instead of a generic `500`:
+
+```txt title="Tested without a database"
+POST /api/books/add  {"title":"","year":3000}
+→ 400 {"success":false,"message":"Validation failed","errors":["Author name is required","Book title is required","Year cannot be in the future"]}
+
+PUT /api/books/update/:id  {"year":3000}
+→ 400 {"success":false,"message":"Validation failed","errors":["Year cannot be in the future"]}
+```
+
+`e.errors` has one entry per failing field, and each one carries the message written in the schema. Anything else (a lost connection, a bug) still gets `500`, with the details only in the server log.
+
 ```js title="controllers/book-controller.js"
 const Book = require("../models/book");
 
@@ -262,6 +274,15 @@ const addNewBook = async (req, res) => {
       });
     }
   } catch (e) {
+    //invalid input (schema rules) is the client's mistake: 400 with the messages
+    if (e.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: Object.values(e.errors).map((err) => err.message),
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,
@@ -292,6 +313,15 @@ const updateBook = async (req, res) => {
       data: updatedBook,
     });
   } catch (e) {
+    //invalid input (schema rules) is the client's mistake: 400 with the messages
+    if (e.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: Object.values(e.errors).map((err) => err.message),
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,
