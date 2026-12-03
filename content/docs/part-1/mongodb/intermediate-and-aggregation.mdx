@@ -247,6 +247,14 @@ const createBook = async (req, res) => {
       });
     }
 
+    //a value that can't be converted to the schema type, e.g. a malformed id in the URL
+    if (e.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: e.path === "_id" ? "Invalid id" : `Invalid value for ${e.path}`,
+      });
+    }
+
     console.log(e);
     res.status(500).json({ success: false, message: "Some error occured" });
   }
@@ -276,7 +284,7 @@ book.author = await Author.findById(book.author);      // second query, swap in 
 
 `ref: "Author"` tells Mongoose which model that second query should use. The book is still stored with only the id.
 
-`createBook` answers `400` for a Mongoose `ValidationError`. This schema has no rules, so the one way to hit it is an `author` that isn't a valid id: Mongoose can't cast it to an `ObjectId`:
+`createBook` answers `400` for a Mongoose `ValidationError` or `CastError`. This schema has no rules, so the one way to hit it is an `author` that isn't a valid id. `save()` reports that failed cast as a `ValidationError`, so the `CastError` branch is there for consistency with the bookstore controllers:
 
 ```txt title="Tested without a database"
 POST /reference/book  {"title":"X","author":"not-an-id"}
