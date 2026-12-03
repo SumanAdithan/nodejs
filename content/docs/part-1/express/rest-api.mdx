@@ -30,6 +30,17 @@ The URL names **which thing**; the HTTP method names **what to do** with it. The
    403 Not allowed · 404 Not found · 500 Server error
    ```
 
+## Under the hood
+
+1. **`express.json()` reads the body stream.** `req` is a [readable stream](/docs/part-1/node-fundamentals/file-system); the middleware collects its chunks, runs `JSON.parse`, and puts the result on `req.body`.
+2. **It only parses JSON requests.** If `Content-Type` isn't `application/json`, it calls `next()` without parsing. Your route then gets `req.body` as `{}` in Express 4 (`undefined` in Express 5), not your data. Postman's "raw → JSON" option sets that header for you.
+3. **It has a size limit: 100 KB by default.** A bigger body is rejected with status `413` before your route runs:
+   ```txt
+   { status: 413, type: "entity.too.large", message: "request entity too large" }
+   ```
+   Raise it with `express.json({ limit: "1mb" })` if you need to.
+4. **Some methods are safe to repeat; `POST` isn't.** Sending the same `GET`, `PUT` or `DELETE` twice leaves the data the same as sending it once (they're *idempotent*). Two identical `POST /add` calls create two books. That's why clients and proxies may retry a failed `GET` automatically, but never a `POST`.
+
 ## Full CRUD (in-memory)
 
 ```js title="app.js"
