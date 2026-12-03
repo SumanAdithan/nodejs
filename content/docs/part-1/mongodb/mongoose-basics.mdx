@@ -47,6 +47,46 @@ MongoDB itself stores JSON-like **documents** in **collections** (roughly rows i
 3. **Why `createdAt` fills itself in.** `default: Date.now` runs when the document is created.
 4. **Why there are two ways to create.** `new User(...)` + `save()` builds the object first and writes it later; `User.create(...)` does both in one call.
 
+## Under the hood
+
+What happens between `await User.find(...)` and the result:
+
+```mermaid
+sequenceDiagram
+    participant JS as Your code
+    participant Q as Mongoose Query
+    participant B as Mongoose (buffer)
+    participant P as Driver connection pool
+    participant DB as MongoDB server
+
+    JS->>Q: User.find({ isActive: true }).sort({ age: 1 })
+    Note over Q: only builds an object, nothing sent
+    JS->>Q: await → query.exec()
+    Q->>Q: cast filter values to schema types
+    Q->>B: not connected yet? wait here (up to 10 s)
+    B->>P: take a free connection
+    P->>DB: "find" command, encoded as BSON
+    DB-->>P: matching documents (BSON)
+    P-->>JS: plain objects turned into documents
+```
+
+1. **`await` calls `exec()`.** A query is a *thenable*: an object with a `.then` method. Awaiting it calls `exec()`, which sends the command. That's why you can chain before awaiting.
+2. **Commands wait in a buffer until you're connected.** Mongoose lets you run queries before `connect()` has finished, and holds them until it has. With no connection at all, a query fails after 10 seconds:
+   ```txt
+   Operation `books.find()` buffering timed out after 10000ms
+   ```
+   That 10-second hang, instead of an instant error, is the usual sign of a wrong `MONGO_URI` or a blocked IP in Atlas. With `mongoose.set("bufferCommands", false)`, it fails immediately instead.
+3. **The driver keeps a pool of connections.** The official `mongodb` driver underneath Mongoose opens connections as needed, up to `maxPoolSize` (default `100`), and reuses them. Opening a new connection per query would be far slower.
+4. **The wire format is BSON, not JSON.** Binary JSON stores types and lengths, so the server can skip through fields fast and keep real types (dates, ObjectIds, 32-bit ints):
+   ```txt
+   BSON of {name:"Raj",age:40}: 28 bytes
+   1c000000 | 02 6e616d6500 04000000 52616a00 | 10 61676500 28000000 | 00
+   total=28 | string "name" = "Raj"           | int32 "age" = 40    | end
+   ```
+5. **Casting happens before anything is sent.** `"40"` → `40` and `"abc"` → `CastError` both happen at the "cast" step in the diagram, on your machine.
+
+(Checked with Mongoose 8.7.1 and MongoDB driver 6.9.0, without a database. The buffering, casting and BSON steps all happen before the network.)
+
 ## Connect
 
 ```js

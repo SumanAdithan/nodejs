@@ -40,6 +40,40 @@ Node calls your one function for **every** request, with the request (`req`) and
 3. **Why the log is huge.** `console.log(req)` prints the whole request object, about 550 lines per request. You usually only need `req.method` and `req.url`.
 4. **Why `listen` takes a callback.** Starting the server is async. The callback runs once the port is open.
 
+## Under the hood
+
+One request, from TCP connection to response:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant OS as OS (epoll / kqueue / IOCP)
+    participant N as Node: http server
+    participant H as Your function (req, res)
+
+    C->>OS: TCP connect
+    OS-->>N: new connection: 'connection' event
+    C->>N: bytes: "GET / HTTP/1.1" + headers
+    N->>N: llhttp parses the request line and headers
+    N->>H: 'request' event (req, res)
+    H->>C: res.write(): status + headers + first chunk
+    H->>C: res.end(): last chunk
+    Note over C,N: keep-alive: the connection stays open for the next request
+```
+
+1. **Network I/O doesn't use the thread pool.** libuv asks the OS to watch the sockets (epoll on Linux, kqueue on macOS, IOCP on Windows). With all 4 pool threads busy hashing, a request was still answered in 4 ms.
+2. **`createServer(fn)` just adds `fn` as a `'request'` listener.** The server is an [EventEmitter](/docs/part-1/async-javascript/event-emitter): it emits `'connection'` for each TCP connection and `'request'` for each parsed request. llhttp is Node's HTTP parser.
+3. **`req` is a readable stream.** The headers are already parsed when your function runs, but a request **body** arrives in chunks you have to read (see [Streams](/docs/part-1/node-fundamentals/file-system)). That's the job `express.json()` does later.
+4. **`res` works like a writable stream.** It has `write()` and `end()`, and you can `pipe()` a file into it. Strictly, it's built on Node's older `Stream` class, so `res instanceof stream.Writable` is `false`.
+5. **Headers go out with the first write.** Before it, `res.headersSent` is `false` and you can still set headers. After it, setting one throws:
+   ```txt
+   headersSent before write: false
+   headersSent after write:  true
+   res.setHeader("X-Late", "1") → ERR_HTTP_HEADERS_SENT
+   ```
+   That's the error behind "Cannot set headers after they are sent" in Express.
+6. **One connection can carry many requests.** With keep-alive, the socket stays open after `res.end()`. In Node 24, `http.globalAgent.keepAlive` is `true`, and two `http.get` calls to this server used one TCP connection.
+
 ## Routing = `if` on `req.url`
 
 To answer differently per URL, check `req.url` inside that one function:

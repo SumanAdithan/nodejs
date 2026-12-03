@@ -40,6 +40,22 @@ The shape of the query is the shape of the response. The client lists the fields
    { product(id: "99") { title } }  →  {"data":{"product":null}}
    ```
 
+## Under the hood
+
+Every request goes through three steps, using the `graphql` package that Apollo Server is built on:
+
+```txt
+1. parse    → Document with 1 operation
+2. validate → 0 errors
+              ({ products { name } } → Cannot query field "name" on type "Product".)
+3. execute  → {"data":{"product":{"title":"Laptop","price":990.95}}}
+```
+
+1. **parse turns the query text into a syntax tree.** A typo in the GraphQL syntax itself fails here.
+2. **validate checks the tree against the schema.** Unknown fields, missing required arguments and wrong types are all rejected here, before any resolver runs. That's why a bad query costs no database work.
+3. **execute walks the query field by field.** For `product(id: "1")` it calls your `product` resolver once. That resolver returned an object with extra fields too (`category`, `inStock`, even a `secret` field that isn't in the schema), but only `title` and `price` came back.
+4. **Fields without a resolver use the default one.** `title` and `price` have no resolver of their own. GraphQL's **default resolver** just reads the property with the same name from the parent object (`parent.title`). That's the real version of the "pick" sketch below.
+
 ## How a query gets its data (simplified)
 
 Each field in `Query` and `Mutation` maps to a function in the resolvers. GraphQL calls it, then keeps only the fields you asked for:

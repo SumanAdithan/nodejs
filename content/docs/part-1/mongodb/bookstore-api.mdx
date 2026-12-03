@@ -50,6 +50,18 @@ Each file answers one question: **where** (server), **which function** (routes),
 3. **Why validation sits in the model.** Every controller that saves a book goes through the same schema, so the rules are written once.
 4. **Why the DB connection is its own file.** `server.js` calls it once at startup, and if it fails the app stops (`process.exit(1)`) instead of running without a database.
 
+## Under the hood
+
+1. **Schema validators run on `create` and `save`, but not on updates.** `findByIdAndUpdate` sends an update command directly; it doesn't load the document and run the schema's rules unless you ask:
+   ```txt
+   findByIdAndUpdate(id, { year: 3000 }, { new: true })
+     → no validation: Mongoose went straight to sending the command
+   findByIdAndUpdate(id, { year: 3000 }, { new: true, runValidators: true })
+     → ValidationError: Validation failed: year: Year cannot be in the future
+   ```
+   That's why `updateBook` below passes `runValidators: true`: without it, a `PUT` could save a book with `year: 3000` or an empty title. (The course's original code left it out.)
+2. **Why one missing `return` crashed the whole server**, not just one request: the controllers are `async`, and Express 4 ignores the promise an async handler returns, so the second error was never caught. See [Middleware → Under the hood](/docs/part-1/express/middleware).
+
 ## Setup
 
 ```bash
@@ -186,6 +198,32 @@ Each rule's second value is the error message you get back.
 
 Every controller has the same shape: `try` the DB call, return `404` if nothing was found, otherwise `200`/`201`, and `catch` → `500`.
 
+`addNewBook` and `updateBook` add two cases to the `catch`. Both mean the client sent bad input, so they answer `400` instead of a generic `500`:
+
+- **`ValidationError`**: the data breaks the schema's rules. The response lists the messages.
+- **`CastError`**: a value can't be converted to its schema type. The usual case is a malformed id in the URL (`Invalid id`); another field gives `Invalid value for <field>`.
+
+`getSingleBookById` and `deleteBook` take an id from the URL too, so they have the same `CastError` case.
+
+```txt title="Tested without a database"
+POST /api/books/add  {"title":"","year":3000}
+→ 400 {"success":false,"message":"Validation failed","errors":["Author name is required","Book title is required","Year cannot be in the future"]}
+
+PUT /api/books/update/:id  {"year":3000}
+→ 400 {"success":false,"message":"Validation failed","errors":["Year cannot be in the future"]}
+
+PUT /api/books/update/abc  {"year":2018}
+→ 400 {"success":false,"message":"Invalid id"}
+
+GET /api/books/get/abc          → 400 {"success":false,"message":"Invalid id"}
+DELETE /api/books/delete/abc    → 400 {"success":false,"message":"Invalid id"}
+
+PUT /api/books/update/:id  {"year":"abc"}
+→ 400 {"success":false,"message":"Invalid value for year"}
+```
+
+`e.errors` has one entry per failing field, and each one carries the message written in the schema. On **create**, Mongoose reports a value it can't convert as part of a `ValidationError` instead (`POST /add` with `"year":"abc"` gives `Cast to Number failed ...` in `errors`). So the `CastError` case mostly matters for updates and ids. Anything else (a lost connection, a bug) still gets `500`, with the details only in the server log.
+
 ```js title="controllers/book-controller.js"
 const Book = require("../models/book");
 
@@ -230,6 +268,14 @@ const getSingleBookById = async (req, res) => {
       data: bookDetailsByID,
     });
   } catch (e) {
+    //a value that can't be converted to the schema type, e.g. a malformed id in the URL
+    if (e.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: e.path === "_id" ? "Invalid id" : `Invalid value for ${e.path}`,
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,
@@ -250,6 +296,23 @@ const addNewBook = async (req, res) => {
       });
     }
   } catch (e) {
+    //invalid input (schema rules) is the client's mistake: 400 with the messages
+    if (e.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: Object.values(e.errors).map((err) => err.message),
+      });
+    }
+
+    //a value that can't be converted to the schema type, e.g. a malformed id in the URL
+    if (e.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: e.path === "_id" ? "Invalid id" : `Invalid value for ${e.path}`,
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,
@@ -263,7 +326,8 @@ const updateBook = async (req, res) => {
     const updatedBookFormData = req.body;
     const getCurrentBookID = req.params.id;
     const updatedBook = await Book.findByIdAndUpdate(getCurrentBookID, updatedBookFormData, {
-      new: true,
+      new: true, //return the updated document
+      runValidators: true, //apply the schema rules (required, min, max...) to updates too
     });
 
     if (!updatedBook) {
@@ -279,6 +343,23 @@ const updateBook = async (req, res) => {
       data: updatedBook,
     });
   } catch (e) {
+    //invalid input (schema rules) is the client's mistake: 400 with the messages
+    if (e.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: Object.values(e.errors).map((err) => err.message),
+      });
+    }
+
+    //a value that can't be converted to the schema type, e.g. a malformed id in the URL
+    if (e.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: e.path === "_id" ? "Invalid id" : `Invalid value for ${e.path}`,
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,
@@ -304,6 +385,14 @@ const deleteBook = async (req, res) => {
       data: deletedBook,
     });
   } catch (e) {
+    //a value that can't be converted to the schema type, e.g. a malformed id in the URL
+    if (e.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: e.path === "_id" ? "Invalid id" : `Invalid value for ${e.path}`,
+      });
+    }
+
     console.log(e);
     res.status(500).json({
       success: false,

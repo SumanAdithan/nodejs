@@ -59,6 +59,39 @@ sequenceDiagram
 4. **Why we keep `publicId`.** Deleting from Cloudinary later needs it. The URL alone isn't enough.
 5. **Why `uploadedBy` is a user id.** It comes from `req.userInfo.userId` (the token), so every image records its owner. That's what the delete check uses.
 
+## Under the hood
+
+Multer never holds the whole upload. It parses the request [stream](/docs/part-1/node-fundamentals/file-system) as it arrives:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as req (readable stream)
+    participant B as busboy (inside multer)
+    participant W as fs write stream (uploads/)
+
+    C->>R: multipart body, chunk by chunk
+    R->>B: req.pipe(busboy)
+    B->>B: splits text fields from the file part
+    B->>W: file stream .pipe(write stream)
+    Note over B,W: backpressure: a slow disk pauses the request stream
+    alt file passes 5 MB
+        B->>B: 'limit' event → LIMIT_FILE_SIZE
+        B->>W: stop, delete the partial file
+    else upload ends
+        W-->>B: finished → req.file set, next()
+    end
+```
+
+1. **The multipart body is parsed as a stream.** Multer hands `req` to **busboy**, a streaming parser that finds the boundaries between form fields and the file as the bytes arrive.
+2. **`diskStorage` pipes the file straight to disk.** Multer's source does `file.stream.pipe(fs.createWriteStream(path))`, so the file goes to disk in chunks, with backpressure, and the whole file is never held in memory. (`multer.memoryStorage()` instead collects everything into one `Buffer`: fine for small files, risky for big ones.)
+3. **The size limit stops the write, not the upload.** When the file passes 5 MB, busboy emits `'limit'`, Multer stops writing and **deletes the partial file**, then answers with `LIMIT_FILE_SIZE`. The client has already sent the rest, and the server still reads it to the end:
+   ```txt
+   1.0 MB → 200 saved       | uploads/ files: 0 → 1 | bytes read: 1.00 MB
+   6.0 MB → 400 File too large (LIMIT_FILE_SIZE) | uploads/ files: 1 → 1 | bytes read: 6.00 MB
+   ```
+4. **The Cloudinary upload is a second, outgoing HTTP request.** `cloudinary.uploader.upload(path)` reads the saved file and sends it over HTTPS to Cloudinary. Your controller waits on that network round trip, not on your own server.
+
 ## 1. Multer middleware
 
 ```js title="middleware/upload-middleware.js"

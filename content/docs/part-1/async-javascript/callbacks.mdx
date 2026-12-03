@@ -38,6 +38,39 @@ You don't call `address` yourself. You hand it to `person`, and `person` decides
 3. **The result can't be returned, so it's passed in.** `readFile` has already returned by the time the file is read, so the data arrives as the callback's argument.
 4. **Errors arrive the same way.** Node's convention is **error-first**: the first argument is the error (or `null`), the second is the result.
 
+## Under the hood
+
+Your two callbacks take completely different paths:
+
+```txt
+before person()
+Hello Sangam Mukherjee
+India                      ← person's callback: ran inside person(), right now
+after person()
+after fs.readFile() call
+readFile callback: callback logic concepts   ← readFile's callback: ran later
+```
+
+```mermaid
+sequenceDiagram
+    participant JS as Call stack
+    participant TP as libuv thread pool
+    participant L as Event loop (poll phase)
+
+    JS->>JS: person(name, address) → address() runs inside it
+    JS->>TP: fs.readFile(inputFile, cb): hand off and return
+    JS->>JS: rest of the file runs, stack empties
+    TP->>TP: open, read, close the file on a pool thread
+    TP-->>L: done: cb is queued in the poll phase
+    L->>JS: cb(err, data) runs on the empty stack
+```
+
+1. **`person`'s callback is plain synchronous code.** `callbackFn()` is an ordinary function call on the same call stack. No event loop is involved, so `India` prints before `after person()`.
+2. **`readFile` hands the work to libuv and returns.** The file is read on a thread-pool thread while your code carries on.
+3. **The callback waits for an empty call stack.** When the read finishes, the callback is queued in the event loop's poll phase. It can only run once your current code (here, the whole file) has finished.
+4. **That's why nested steps nest.** Step 2's code must not run until step 1's callback does, and the only place guaranteed to be "after step 1" is inside that callback.
+5. **Full model:** [The Event Loop](/docs/part-1/async-javascript/event-loop).
+
 ## Error-first callbacks
 
 ```js title="index.js"

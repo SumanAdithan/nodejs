@@ -40,6 +40,39 @@ It's the [Event Emitter](/docs/part-1/async-javascript/event-emitter) across the
    ```
 4. **Why `socket.userName` works.** Each connection gets its own `socket` object for its whole life, so you can store things on it at `join` and read them at `disconnect`.
 
+## Under the hood
+
+Socket.IO (version 4.8.1 here) doesn't start on WebSocket. It connects with ordinary HTTP first, then upgrades:
+
+```mermaid
+sequenceDiagram
+    participant C as Browser (socket.io client)
+    participant S as Node http server + Socket.IO
+
+    C->>S: GET /socket.io/?EIO=4&transport=polling
+    S-->>C: 0{"sid":"…","upgrades":["websocket"],"pingInterval":25000,"pingTimeout":20000}
+    Note over C,S: connected over HTTP long-polling
+    C->>S: GET ...&transport=websocket  (Connection: Upgrade, Upgrade: websocket)
+    S-->>C: 101 Switching Protocols
+    Note over C,S: same session, now one open WebSocket
+    S->>C: ping (every 25 s)
+    C->>S: pong
+```
+
+1. **The first request is plain HTTP.** The reply is Engine.IO's "open" packet (`0` + JSON): a session id, the transports it can upgrade to, and the heartbeat timings:
+   ```txt
+   0{"sid":"pthzKGBatL0l8VnkAAAA","upgrades":["websocket"],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}
+   ```
+2. **Then it upgrades to WebSocket.** The client asks to switch protocols on the same server, and gets `101 Switching Protocols`. From then on it's one long-lived TCP connection carrying messages both ways:
+   ```txt
+   client connected via: polling
+   client upgraded to: websocket
+   ```
+   Starting on polling means a connection still works where WebSockets are blocked (some proxies and firewalls).
+3. **That's why it attaches to the `http` server.** A WebSocket upgrade isn't a normal request: Node emits it as an `'upgrade'` event on the server, and Express never sees it. `socketIo(server)` adds a listener for it (`server.listenerCount("upgrade")` goes from 0 to 1).
+4. **Heartbeats detect dead connections.** The server pings every `pingInterval` (25 s) and expects a pong within `pingTimeout` (20 s). A laptop that sleeps or loses Wi-Fi never sends `disconnect` itself; the missing pong is how the server finds out and fires `'disconnect'`.
+5. **Each `emit` is a small encoded packet** on that one connection, not a new HTTP request. That's what makes it cheap enough for chat.
+
 ## Events in this app
 
 ```txt

@@ -47,6 +47,17 @@ http.createServer((req, res) => {
 3. **Why order matters.** The first match wins. A later route with the same path only runs if an earlier one calls `next()`.
 4. **Why `res.send` and `res.json` exist.** They're helpers on top of `res.writeHead` + `res.end`: they set the status, the `Content-Type` and the body in one call.
 
+## Under the hood
+
+1. **`app` is itself a `(req, res)` function.** `typeof app` is `"function"`. `app.listen(3000)` is a shortcut for `http.createServer(app).listen(3000)`: Express is the [HTTP module](/docs/part-1/node-fundamentals/http-module)'s one handler.
+2. **Route paths become regular expressions.** `"/products/:productId"` is compiled (by the `path-to-regexp` package) into a pattern that matches `/products/<anything without a slash>` and captures that part into `req.params.productId`.
+3. **`res.send` / `res.json` set the headers for you.** What they added in Express 4.21:
+   ```txt
+   res.send("<b>hi</b>")  → Content-Type: text/html; charset=utf-8         Content-Length: 9  ETag: W/"9-rIbK..."
+   res.json({ a: 1 })     → Content-Type: application/json; charset=utf-8  Content-Length: 7  ETag: W/"7-n4nH..."
+   ```
+   The `ETag` is a fingerprint of the body. If a browser sends it back (`If-None-Match`) and the body hasn't changed, Express answers `304 Not Modified` with no body. (Testing with Node's `fetch`? When you set `If-None-Match` yourself it also sends `Cache-Control: no-cache`, which makes Express send the full `200` again. `http.get` shows the `304`.)
+
 ## Routes with params
 
 `/:productId` matches any value in that position and puts it on `req.params`:

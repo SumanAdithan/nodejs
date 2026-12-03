@@ -61,6 +61,19 @@ npm start
 
 `require("lodash")` has no `./`, so Node looks in `node_modules/` instead of next to your file.
 
+## Under the hood
+
+1. **Finding a package is a walk up the folders.** For `require("lodash")`, Node checks `node_modules` in the file's folder, then each parent folder, up to the root. You can print the list:
+   ```txt title="console.log(module.paths) in app/deep/folder/use.js (shortened)"
+   [ '.../app/deep/folder/node_modules',
+     '.../app/deep/node_modules',
+     '.../app/node_modules',
+     '.../node_modules' ]
+   ```
+   That's why one `node_modules` at the project root serves every file in every subfolder.
+2. **`node_modules` is mostly flat.** npm puts dependencies-of-dependencies at the top level when it can ("hoisting"), so `node_modules` has far more folders than `package.json` lists.
+3. **`^4.17.21` is a range; the lockfile is the exact pick.** The caret allows `>=4.17.21 <5.0.0`. `package-lock.json` records the exact version that was installed, so `npm install` on another machine (or `npm ci`) installs the same one.
+
 ## One line to remember
 
 `npm i <pkg>` puts it in `node_modules` and `package.json`; `require("<pkg>")` reads it from there.

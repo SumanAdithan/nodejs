@@ -72,6 +72,24 @@ this message is delayed by 2 seconds
 2. **Why Node doesn't freeze on slow work.** Timers, file reads and network calls all work like this: start the work, keep going, get called back. One thread can serve many requests.
 3. **Why the process waits before exiting.** Node stays alive until no timers or other pending work are left, so the script ends after the delayed message.
 
+## Under the hood
+
+Node is two main parts, and you can see both versions:
+
+```txt title="node -p process.versions (shortened)"
+node: v24.18.0
+v8:   13.6.233.17-node.50   ← runs your JavaScript
+uv:   1.52.1                ← libuv: timers, files, network
+```
+
+1. **V8 runs the code; libuv does the waiting.** `setTimeout` hands a timer to libuv and returns at once. When it's due, the callback goes into the event loop's timers phase.
+2. **Node exits when the loop has nothing left to wait for.** The pending 2-second timer is what keeps `index.js` alive. A timer marked with `.unref()` doesn't count:
+   ```js
+   const t = setTimeout(() => console.log("never"), 300);
+   t.unref(); // the process exits immediately
+   ```
+3. **The full model** (call stack, thread pool, phases, microtasks) is on [The Event Loop](/docs/part-1/async-javascript/event-loop).
+
 ## One line to remember
 
 Sync code runs top to bottom first; async callbacks run later, when their work is done.
