@@ -39,6 +39,47 @@ A promise is a placeholder object for a result that isn't ready yet.
    ```
 4. **Why `.then` chains.** `.then()` returns a **new** promise for the handler's result, so steps line up one after another instead of one inside another.
 
+## Under the hood
+
+```js
+console.log("1. before new Promise");
+const p = new Promise((resolve) => {
+  console.log("2. executor runs right away");
+  resolve("value");
+});
+p.then((v) => console.log("4. .then runs later, with", v));
+console.log("3. after .then() was attached");
+```
+
+```txt
+1. before new Promise
+2. executor runs right away
+3. after .then() was attached
+4. .then runs later, with value
+```
+
+```mermaid
+sequenceDiagram
+    participant JS as Call stack
+    participant MQ as Promise microtask queue
+
+    JS->>JS: new Promise(executor): executor runs now, calls resolve()
+    JS->>MQ: .then(fn) on a settled promise: queue fn
+    JS->>JS: console.log("3. ..."), stack empties
+    MQ->>JS: fn("value") runs
+    Note over JS,MQ: the queue is drained after every callback, before the event loop moves on
+```
+
+1. **The executor is synchronous.** `new Promise(fn)` calls `fn` immediately. A promise doesn't make code async by itself; `setTimeout` or I/O inside it does.
+2. **`.then` callbacks are microtasks.** When the promise settles (or straight away, if it already has), its handlers go in the **promise microtask queue**, not an event loop phase.
+3. **Microtasks run as soon as the current code finishes.** After every callback, Node empties the `process.nextTick` queue, then the promise queue, and only then moves on. That's why `.then` beats `setTimeout(fn, 0)`. See [The Event Loop](/docs/part-1/async-javascript/event-loop).
+4. **An unhandled rejection crashes the process.** A rejected promise with no `.catch` stops Node with exit code 1 (checked on Node 24):
+   ```txt title="(shortened)"
+   Promise.reject(new Error("nobody caught me"));
+   Error: nobody caught me
+   exit code: 1
+   ```
+
 ## How a promise keeps track (simplified)
 
 ```js
