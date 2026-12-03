@@ -40,6 +40,53 @@ function delayedGreet(name) {
 3. **Why `try/catch` works.** A rejected promise makes `await` throw at that line, so a normal `catch` handles what `.catch()` used to.
 4. **Why `await` needs `async`.** It only makes sense inside a function that already returns a promise. (Top-level `await` works in ES modules, but not in `require`-style files like these.)
 
+## Under the hood
+
+`await` pauses only its own function, even when there's nothing to wait for:
+
+```js
+async function f() {
+  console.log("1. f: before await");
+  await 5; // not even a promise
+  console.log("4. f: after await");
+}
+f();
+Promise.resolve().then(() => console.log("5. a .then queued after f() was called"));
+console.log("2. after f() returned");
+console.log("3. sync code done");
+```
+
+```txt
+1. f: before await
+2. after f() returned
+3. sync code done
+4. f: after await
+5. a .then queued after f() was called
+```
+
+```mermaid
+sequenceDiagram
+    participant JS as Call stack
+    participant MQ as Promise microtask queue
+
+    JS->>JS: f() runs up to "await 5"
+    JS->>MQ: queue "rest of f" as a microtask
+    JS-->>JS: f() returns a pending promise
+    JS->>MQ: .then(...) queues its handler behind it
+    JS->>JS: rest of the file runs, stack empties
+    MQ->>JS: rest of f runs: "4. f: after await"
+    MQ->>JS: then the .then handler: "5. ..."
+```
+
+1. **`await` splits the function in two.** Everything before it runs now. Everything after it is queued to run when the awaited value is ready.
+2. **The second half runs as a microtask.** Even `await 5` wraps `5` in a resolved promise and resumes in the promise queue, after the current synchronous code.
+3. **Order follows the queue.** `f`'s continuation was queued before the `.then`, so `4` prints before `5`.
+4. **A rejection becomes a `throw` at the `await` line.** When the awaited promise rejects, the function resumes by throwing there, which is why a normal `try/catch` works:
+   ```txt
+   caught at the await line: boom
+   ```
+5. **The event loop side:** [The Event Loop](/docs/part-1/async-javascript/event-loop) explains when the microtask queue is drained.
+
 ## Your example
 
 ```js title="index.js"
