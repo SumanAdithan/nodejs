@@ -33,6 +33,36 @@ Every `fs` method comes in these two shapes: `xxxSync` returns the result, `xxx`
 3. **Why servers use the async versions.** While a sync read waits, nothing else runs, not even other users' requests. Sync is fine for scripts and startup code.
 4. **Why you pass `"utf8"`.** Files are bytes. Without an encoding you get a `Buffer`, not a string.
 
+## Under the hood
+
+What happens to one `fs.readFile` call:
+
+```mermaid
+sequenceDiagram
+    participant JS as Your code (call stack)
+    participant UV as libuv
+    participant TP as Thread pool (4 threads)
+    participant L as Event loop
+
+    JS->>UV: fs.readFile(path, "utf8", cb)
+    UV->>TP: open, stat, read, close<br/>(each step on a pool thread)
+    UV-->>JS: returns at once
+    JS->>JS: keeps running the rest of your code
+    TP-->>L: done: queue cb in the poll phase
+    L->>JS: cb(err, data), once the call stack is empty
+```
+
+1. **The OS has no good async file API everywhere, so libuv uses threads.** File work runs on libuv's thread pool, a small set of threads (4 by default). Your JavaScript stays on its single thread.
+2. **`readFileSync` skips all of this.** It reads on the main thread and blocks it. No other callback, no request and no timer runs until it returns.
+3. **The callback runs in the poll phase**, the part of the event loop that handles finished I/O. See [The Event Loop](/docs/part-1/async-javascript/event-loop).
+4. **The pool is shared.** `fs`, `dns.lookup`, some `crypto` and `zlib` all use the same 4 threads. Keep all 4 busy with slow hashes and a tiny file read has to wait:
+   ```txt
+   readFile done after 1 ms (pool free)
+   readFile done after 216 ms (4 hashes were using every thread)
+   ```
+5. **`fs.promises` uses the same pool.** `await fs.promises.readFile(...)` is the same work, delivered as a promise instead of a callback.
+6. **Error codes come from the OS.** `ENOENT` (no such file), `EACCES` (permission denied) and `EISDIR` (it's a folder) are the system's names, passed through in `err.code`.
+
 ## Your example
 
 ### Setup: create the folder if missing
@@ -110,6 +140,52 @@ Four steps, four levels deep. That's **callback hell**, and it's why [promises](
   `writeFile` replaces the whole file and `appendFile` adds to the end. Both create the file if
   it doesn't exist.
 </Callout>
+
+## Streams
+
+`readFile` loads the **whole** file into memory before your callback runs. For big files, read it in pieces instead:
+
+```js
+const fs = require("fs");
+
+fs.createReadStream("big.txt")                  // readable: produces chunks
+  .on("data", (chunk) => console.log(chunk.length))
+  .on("end", () => console.log("done"));
+```
+
+```txt title="300 KB file"
+65536
+65536
+65536
+65536
+45056
+done
+```
+
+- **Readable** streams produce data in chunks: `fs.createReadStream`, an HTTP request (`req`). File streams read 64 KiB at a time.
+- **Writable** streams take data: `fs.createWriteStream`, an HTTP response (`res`) works like one.
+- **`pipe`** connects the two: `fs.createReadStream("in.txt").pipe(fs.createWriteStream("out.txt"))`.
+
+### Backpressure
+
+If the reader is faster than the writer, the chunks would pile up in memory. So `write()` tells you when to stop:
+
+```js
+const { Writable } = require("stream");
+
+const slow = new Writable({
+  highWaterMark: 16, // buffer limit in bytes (default: 16 KiB)
+  write(chunk, encoding, done) {
+    setTimeout(done, 10); // pretend this is a slow disk
+  },
+});
+
+slow.write("0123456789"); // true:  still room in the buffer
+slow.write("0123456789"); // false: buffer is over 16 bytes, stop writing
+slow.on("drain", () => console.log("'drain' fired: safe to write again"));
+```
+
+`write()` returns `false` when the buffer goes past `highWaterMark`, and `'drain'` fires once it has emptied. That's **backpressure**. `pipe()` does this for you: it pauses the readable when `write()` says `false` and resumes it on `'drain'`. That's how [HTTP](/docs/part-1/node-fundamentals/http-module) bodies and [file uploads](/docs/part-1/auth-and-file-upload/file-upload) move lots of data with little memory.
 
 ## One line to remember
 
