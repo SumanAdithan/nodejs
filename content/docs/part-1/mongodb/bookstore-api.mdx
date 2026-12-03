@@ -50,6 +50,18 @@ Each file answers one question: **where** (server), **which function** (routes),
 3. **Why validation sits in the model.** Every controller that saves a book goes through the same schema, so the rules are written once.
 4. **Why the DB connection is its own file.** `server.js` calls it once at startup, and if it fails the app stops (`process.exit(1)`) instead of running without a database.
 
+## Under the hood
+
+1. **Schema validators run on `create` and `save`, but not on updates.** `findByIdAndUpdate` sends an update command directly; it doesn't load the document and run the schema's rules unless you ask:
+   ```txt
+   findByIdAndUpdate(id, { year: 3000 }, { new: true })
+     → no validation: Mongoose went straight to sending the command
+   findByIdAndUpdate(id, { year: 3000 }, { new: true, runValidators: true })
+     → ValidationError: Validation failed: year: Year cannot be in the future
+   ```
+   So as written, `updateBook` accepts a book with `year: 3000` or an empty title. Pass `{ new: true, runValidators: true }` to apply the same rules as `create`.
+2. **Why one missing `return` crashed the whole server**, not just one request: the controllers are `async`, and Express 4 ignores the promise an async handler returns, so the second error was never caught. See [Middleware → Under the hood](/docs/part-1/express/middleware).
+
 ## Setup
 
 ```bash
