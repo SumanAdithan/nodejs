@@ -29,6 +29,14 @@ Vercel doesn't keep a server running. It runs your Express app as a **serverless
 }
 ```
 
+## Under the hood
+
+1. **Each request may start your code from scratch.** Vercel runs `server.js` inside a short-lived function instance. A request that arrives when no instance is ready causes a **cold start**: Node starts, every `require` runs, and only then is the request handled.
+2. **A warm instance reuses its module scope.** Later requests that hit the same instance skip that setup: variables at the top of `server.js` (like the Mongoose connection that `connectToDB()` opened) are still there. That's why the connection is opened at module level, not inside each route.
+3. **Instances don't stay around.** They can be frozen or stopped between requests, so nothing long-lived (an open WebSocket, a `setInterval`, files in `uploads/`) can be relied on. That's the reason behind the warnings below.
+
+These points describe Vercel's serverless model in general; they weren't run as part of this course.
+
 ## Steps
 
 <Steps>
