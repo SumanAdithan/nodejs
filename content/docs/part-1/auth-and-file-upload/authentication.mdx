@@ -83,6 +83,55 @@ sequenceDiagram
     end
 ```
 
+## Under the hood
+
+The diagram above shows **when** hashing, signing and verifying happen. Here's **what** each one does.
+
+### How a JWT is signed and checked
+
+```mermaid
+flowchart LR
+    H["header<br/>{alg: HS256, typ: JWT}"] --> E1[base64url]
+    P["payload<br/>{userId, username, role, iat, exp}"] --> E2[base64url]
+    E1 --> J["header.payload"]
+    E2 --> J
+    J --> S["HMAC-SHA256<br/>with JWT_SECRET_KEY"]
+    K([secret]) --> S
+    S --> T["token =<br/>header.payload.signature"]
+```
+
+1. **A JWT is three base64url parts joined by dots.** Decoding the first two gives plain JSON:
+   ```txt
+   header : {"alg":"HS256","typ":"JWT"}
+   payload: {"userId":"6b0f777bd5c99928d4fb9fec","username":"sangam","role":"user","iat":1796272740,"exp":1796274540}
+   ```
+2. **The signature is an HMAC of the first two parts.** You can rebuild it yourself with Node's `crypto`, and it matches:
+   ```js
+   const [h, p, sig] = token.split(".");
+   crypto.createHmac("sha256", secret).update(h + "." + p).digest("base64url") === sig; // true
+   ```
+3. **`jwt.verify` repeats that calculation.** It recomputes the HMAC from the header and payload it received and compares it to the signature. Any edit to the payload changes the expected signature, and without the secret nobody can produce the new one. It then checks `exp`.
+
+### What `genSalt(10)` and the hash string mean
+
+```txt
+$2a$10$Q0ZgvGB5uHZAIsCw2B8uy.57UYYhp38.x9zhepFzqIZ5QmyA1uNDG   (60 characters)
+ 2a     version
+    10  cost: 2^10 rounds of bcrypt's expensive key setup
+       Q0ZgvGB5uHZAIsCw2B8uy.            22 characters of random salt
+                             57UYYh...   31 characters of hash
+```
+
+4. **The salt makes equal passwords look different.** Every `genSalt` is random, so two users with password `123456` get different hashes, and a precomputed table of common hashes is useless.
+5. **The cost is a dial for slowness, on purpose.** Each +1 doubles the work. On this machine with `bcryptjs`:
+   ```txt
+   hashSync cost 8:  20 ms
+   hashSync cost 10: 75 ms
+   hashSync cost 12: 298 ms
+   ```
+   75 ms per login is nothing for one user, and very expensive for someone trying billions of guesses.
+6. **`bcryptjs` runs on the main thread.** It's pure JavaScript, so it doesn't use the libuv thread pool. The async `bcrypt.hash` gives other callbacks a turn between chunks of work, but each chunk still blocks: while a cost-12 hash ran for 344 ms, a 10 ms `setInterval` got only 4 ticks. Every login briefly holds up other requests, which is one reason not to set the cost too high.
+
 ## User model
 
 ```js title="models/User.js"
