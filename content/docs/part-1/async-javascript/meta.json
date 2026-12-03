@@ -1,1 +1,1 @@
-{ "title": "Async JavaScript", "icon": "Timer", "pages": ["callbacks", "promises", "async-await", "event-emitter"] }
+{"title": "Async JavaScript", "icon": "Timer", "pages": ["event-loop", "callbacks", "promises", "async-await", "event-emitter"]}
