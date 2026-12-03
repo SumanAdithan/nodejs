@@ -59,7 +59,7 @@ Each file answers one question: **where** (server), **which function** (routes),
    findByIdAndUpdate(id, { year: 3000 }, { new: true, runValidators: true })
      → ValidationError: Validation failed: year: Year cannot be in the future
    ```
-   So as written, `updateBook` accepts a book with `year: 3000` or an empty title. Pass `{ new: true, runValidators: true }` to apply the same rules as `create`.
+   That's why `updateBook` below passes `runValidators: true`: without it, a `PUT` could save a book with `year: 3000` or an empty title. (The course's original code left it out.)
 2. **Why one missing `return` crashed the whole server**, not just one request: the controllers are `async`, and Express 4 ignores the promise an async handler returns, so the second error was never caught. See [Middleware → Under the hood](/docs/part-1/express/middleware).
 
 ## Setup
@@ -275,7 +275,8 @@ const updateBook = async (req, res) => {
     const updatedBookFormData = req.body;
     const getCurrentBookID = req.params.id;
     const updatedBook = await Book.findByIdAndUpdate(getCurrentBookID, updatedBookFormData, {
-      new: true,
+      new: true, //return the updated document
+      runValidators: true, //apply the schema rules (required, min, max...) to updates too
     });
 
     if (!updatedBook) {
