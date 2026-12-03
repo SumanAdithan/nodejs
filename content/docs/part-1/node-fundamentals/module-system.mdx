@@ -44,6 +44,28 @@ A file shares exactly one thing, its `module.exports` object, and `require` retu
    ```
 3. **Errors cross files like normal function calls.** `divide` throws inside `first-module.js`, and the `try/catch` in `index.js` catches it. Nothing special happens at the file boundary.
 
+## Under the hood
+
+How `require("x")` finds the file, in order:
+
+```txt
+1. Built-in module?            require("fs")         → Node's own fs
+2. Starts with ./ ../ or / ?   require("./first-module")
+     try first-module, first-module.js, .json, .node
+     then a folder: first-module/package.json "main", then first-module/index.js
+3. Otherwise, a package:       require("lodash")
+     look in ./node_modules, then ../node_modules, then ../../node_modules ... up to /
+```
+
+1. **The cache key is the resolved full path.** `require("./b")` and `require("./b.js")` resolve to the same file, so they share one cache entry and one `module.exports`.
+2. **`require` is synchronous.** It reads the file from disk and runs it before returning. That's fine at startup, but avoid calling it inside a request handler.
+3. **Circular requires get a half-finished object.** If `a.js` requires `b.js` and `b.js` requires `a.js` back, `b` gets `a`'s exports **as they are so far**, because `a` is still running:
+   ```txt title="node a.js (shortened)"
+   in b.js, a is: { fromA: 'a, before requiring b' }
+   in a.js, b is: { fromB: 'b' }
+   ```
+   Node 24 also prints "inside circular dependency" warnings when code reads a missing property from such an object.
+
 ## Exporting & importing
 
 ```js title="first-module.js"
