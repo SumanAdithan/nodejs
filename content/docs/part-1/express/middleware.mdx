@@ -61,6 +61,36 @@ flowchart LR
 4. **Why middleware can stop a request.** Send a response (e.g. `res.status(401).json(...)`) and don't call `next()`, and the route is never reached. That's how [auth](/docs/part-1/auth-and-file-upload/authentication) works.
 5. **Why it can add things to `req`.** Every function gets the same `req` object, so what one sets, the next can read. `express.json()` sets `req.body`; the auth middleware sets `req.userInfo`.
 
+## Under the hood
+
+Express's router keeps every `app.use` and `app.get` in one ordered list (internally, "layers"). An error changes which layers are allowed to run:
+
+```mermaid
+flowchart LR
+    R([request]) --> M1["mw1<br/>(req, res, next)"]
+    M1 -- "next()" --> RT["route /next-err<br/>(req, res, next)"]
+    RT -- "next(err)" --> SKIP["mw2<br/>skipped: not an error handler"]
+    SKIP -.-> EH["error handler<br/>(err, req, res, next)"]
+    RT -- "throw (sync)" --> EH
+    EH --> RES([500 response])
+```
+
+1. **`next()` moves to the next matching layer; `next(err)` jumps.** With an error, Express skips every normal middleware and route, and runs only 4-argument `(err, req, res, next)` layers:
+   ```txt
+   GET /next-err  → ran: mw1 > error handler: from next(err)      (mw2 skipped)
+   ```
+2. **A synchronous `throw` inside a handler counts as `next(err)`.** Express calls each layer inside a `try/catch`, so the error handler gets it: `GET /sync-throw → 500 handled: sync throw`.
+3. **Express 4 does not catch errors from `async` handlers.** An `async` function doesn't throw; it returns a rejected promise, and Express 4 ignores the return value:
+   ```txt title="Express 4.21"
+   GET /async-throw → no response (the request hangs), UNHANDLED REJECTION: async throw
+   ```
+   With no `unhandledRejection` handler, Node then crashes the process. That's exactly how the [bookstore API](/docs/part-1/mongodb/bookstore-api)'s missing `return` took the whole server down. In Express 4, wrap async work in `try/catch` (as the course does), or call `next(err)` yourself.
+4. **Express 5 fixes that.** It checks whether a handler returned a promise and passes a rejection to the error handler:
+   ```txt title="Express 5.1"
+   GET /async-throw → 500 handled: async throw
+   ```
+   This course uses Express 4 (`^4.21`).
+
 ## A useful one: request logger
 
 ```js title="custom-middleware.js"
