@@ -37,7 +37,7 @@ You fill in the slots you care about, and TypeScript checks every use of `req` a
 
 ```bash
 npm i express mongoose
-npm i -D typescript ts-node nodemon @types/node @types/express
+npm i -D typescript ts-node nodemon @types/node @types/express@4   # @4 = types for Express 4
 ```
 
 `@types/express` is where these types come from. Express itself is written in JavaScript.
@@ -45,7 +45,7 @@ npm i -D typescript ts-node nodemon @types/node @types/express
 ## Under the hood
 
 1. **Express's types aren't part of Express.** The `express` package is plain JavaScript with no `.d.ts` files. The types come from `@types/express`, written by the community (the DefinitelyTyped project) and installed separately.
-2. **Keep the two major versions in step.** This course installs `express@^4.21` with `@types/express@^5.0.0`, so the types describe Express 5. Most everyday code is the same in both, but where 4 and 5 differ (for example, [how async errors are handled](/docs/part-1/express/middleware)), the types describe 5. `npm i -D @types/express@4` matches the installed Express 4.
+2. **Keep the two major versions in step.** A plain `npm i @types/express` installs the newest types, which describe Express 5, while this project runs Express 4 (`^4.21`). Where 4 and 5 differ (for example, [how async errors are handled](/docs/part-1/express/middleware)), the editor would then describe the wrong version. So the project pins `@types/express@^4.17.25`. The course originally had `^5.0.0`. `tsc` compiles the project cleanly with either version.
 3. **You can add your own field to every `Request`.** Instead of a `CustomRequest` interface per route, *module augmentation* adds it to Express's own `Request` type, everywhere:
    ```ts
    declare global {
