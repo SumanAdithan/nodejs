@@ -40,6 +40,28 @@ TypeScript is JavaScript with type notes. `tsc` checks the notes, then deletes t
 3. **Why there's a build step.** Node runs `.js`, so `npm run build` (`tsc`) writes `dist/`, and `npm start` runs `dist/app.js`.
 4. **Why `enum` is the exception.** It's one of the few TypeScript features that produces real code. `enum Color` compiles to a JavaScript object, so it exists at runtime.
 
+## Under the hood
+
+1. **`tsc` does two separate jobs.** It **type-checks** your whole project (that's where `TS2345` comes from), and it **transpiles**: removes the types and writes `.js`. The output doesn't depend on the check passing. Errors are reported, but with the default `noEmitOnError: false`, the `.js` is still written.
+2. **Newer Node can strip types itself.** Node 24.18 (used here) runs a `.ts` file directly, with no `tsc`:
+   ```txt
+   node ts-native/plain.ts
+   ran .ts directly: Sangam 6
+   ```
+   This is version-dependent, according to Node's changelog and docs:
+   ```txt
+   v22.6.0              added behind a flag: --experimental-strip-types
+   v23.6.0, v22.18.0    on by default (no flag)
+   v24.3.0, v22.18.0    no more "experimental" warning
+   v25.2.0, v24.12.0    marked stable
+   ```
+   Turn it off with `--no-strip-types` (`--no-experimental-strip-types` in the older releases).
+3. **Node only strips; it doesn't type-check or transform.** It deletes type annotations and runs what's left. Types are never checked, and TypeScript features that need generated JavaScript are refused. This course's `basics.ts` has an `enum`, so:
+   ```txt title="node src/basics.ts (shortened)"
+   SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode
+   ```
+   Node also ignores `tsconfig.json`. So keep using `tsc` (or `ts-node` in development) for this project; native stripping is for code without enums, namespaces and similar features.
+
 ## Setup
 
 ```bash
