@@ -34,6 +34,17 @@ A template plus data gives you a **string** of HTML. That's all EJS does. `res.r
 3. **Why `include` uses `<%-`.** A partial is already HTML. Escaping it would print the tags as text.
 4. **Why loops work.** `<% %>` runs plain JavaScript and outputs nothing, so you can wrap HTML in a `forEach`.
 
+## Under the hood
+
+1. **A template compiles to a JavaScript function.** EJS turns the template text into a function that takes your data and returns a string. You can call that step yourself:
+   ```js
+   const fn = ejs.compile("<li><%= title %></li>");
+   fn({ title: "A" }); // "<li>A</li>"
+   fn({ title: "B" }); // "<li>B</li>"
+   ```
+2. **`res.render` compiles once in production.** Express's `view cache` setting is off by default and on when `NODE_ENV=production`. With it on, each view file is read and compiled once, then the cached function is reused for every request.
+3. **So in development, edits show up without a restart**, because the file is read and compiled again on each render.
+
 ## Project structure
 
 <Files>
