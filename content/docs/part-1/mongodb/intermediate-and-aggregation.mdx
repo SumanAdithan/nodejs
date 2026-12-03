@@ -238,6 +238,15 @@ const createBook = async (req, res) => {
     await book.save();
     res.status(201).json({ success: true, data: book });
   } catch (e) {
+    //invalid input (schema rules) is the client's mistake: 400 with the messages
+    if (e.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: Object.values(e.errors).map((err) => err.message),
+      });
+    }
+
     console.log(e);
     res.status(500).json({ success: false, message: "Some error occured" });
   }
@@ -266,6 +275,13 @@ book.author = await Author.findById(book.author);      // second query, swap in 
 ```
 
 `ref: "Author"` tells Mongoose which model that second query should use. The book is still stored with only the id.
+
+`createBook` answers `400` for a Mongoose `ValidationError`. This schema has no rules, so the one way to hit it is an `author` that isn't a valid id: Mongoose can't cast it to an `ObjectId`:
+
+```txt title="Tested without a database"
+POST /reference/book  {"title":"X","author":"not-an-id"}
+→ 400 {"success":false,"message":"Validation failed","errors":["Cast to ObjectId failed for value \"not-an-id\" (type string) at path \"author\" because of \"BSONError\""]}
+```
 
 <Callout>
   The hand-worked numbers come from the course's sample data, not a database run. Run
